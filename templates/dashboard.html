@@ -659,7 +659,7 @@
         </div>
         <div class="col-md-6">
           <div
-             class="card-custom h-100 d-flex flex-column justify-content-center text-center"
+            class="card-custom h-100 d-flex flex-column justify-content-center text-center"
           >
             <small class="text-custom-muted d-block fw-bold mb-2"
               >STATUS TOKEN SAAT INI</small
@@ -682,6 +682,12 @@
                 <i class="fa-solid fa-clock-rotate-left me-2 text-info"></i
                 >Riwayat Pembelian
               </h5>
+              <button
+                class="btn btn-sm btn-outline-danger rounded-pill px-3 fw-bold"
+                onclick="hapusSemuaRiwayatToken()"
+              >
+                <i class="fa-solid fa-trash me-1"></i>Hapus Semua (Reset)
+              </button>
             </div>
             <div class="table-responsive">
               <table class="table table-hover mb-0">
@@ -689,7 +695,7 @@
                   <tr class="text-custom-muted">
                     <th>Tanggal</th>
                     <th>Jumlah (kWh)</th>
-                    <th>Status</th>
+                    <th>Status / Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="tabel-riwayat-token">
@@ -907,7 +913,15 @@
               <tr>
                 <td>${item.tanggal}</td>
                 <td class="text-warning fw-bold">${item.jumlah} kWh</td>
-                <td><span class="badge bg-success">${item.status}</span></td>
+                <td>
+                  <div class="d-flex justify-content-between align-items-center">
+                    <span class="badge bg-success">${item.status}</span>
+                    <!-- Tombol Batalkan Transaksi (Kurangi Saldo) -->
+                    <button class="btn btn-link text-danger p-0 border-0 ms-2" onclick="hapusRiwayatSatu('${key}')" title="Hapus & Kurangi Saldo">
+                      <i class="fa-solid fa-trash-can"></i>
+                    </button>
+                  </div>
+                </td>
               </tr>`;
           });
         });
@@ -921,8 +935,12 @@
             // Perbaikan Display Status Token Saat Ini menggunakan sisa_kwh_aktif hasil kalkulasi real-time
             if (data.total_rumah) {
               const t = data.total_rumah;
-              const sisaKwh = t.sisa_kwh_aktif !== undefined ? t.sisa_kwh_aktif : (t.sisa_kuota || 0);
-              document.getElementById("val-sisa-token-total").innerText = Number(sisaKwh).toFixed(2) + " kWh";
+              const sisaKwh =
+                t.sisa_kwh_aktif !== undefined
+                  ? t.sisa_kwh_aktif
+                  : t.sisa_kuota || 0;
+              document.getElementById("val-sisa-token-total").innerText =
+                Number(sisaKwh).toFixed(2) + " kWh";
             }
 
             document.getElementById("aegis-global-msg").style.backgroundColor =
@@ -933,7 +951,7 @@
               "Sistem cerdas AEGIS berhasil tersinkronisasi penuh dengan cloud.";
             document.getElementById("aegis-icon").className =
               "fa-solid fa-circle-check fs-2 me-3"; // Mengubah ikon spinner menjadi check-mark
-            
+
             // Update Panel Total
             if (data.total_rumah) {
               const t = data.total_rumah;
@@ -1408,13 +1426,13 @@
         if (!nilaiToken) return alert("Masukan nilai token terlebih dahulu.");
 
         const dbInstance = database || firebase.database();
-        const tgl = new Date().toLocaleString("id-ID"); 
+        const tgl = new Date().toLocaleString("id-ID");
 
         dbInstance
           .ref("pengaturan/token_dibeli")
           .set(parseFloat(nilaiToken))
           .then(() => {
-            // Simpan transaksi secara permanen ke riwayat_token di cloud
+            // Simpan catatan riwayat transaksi secara permanen ke cloud
             return dbInstance.ref("riwayat_token").push({
               tanggal: tgl,
               jumlah: parseFloat(nilaiToken),
@@ -1532,6 +1550,72 @@
           .catch((error) => {
             console.error("Error:", error);
             alert("❌ Gagal menyimpan limit daya.");
+          });
+      }
+
+      // Fungsi Hapus Baris Transaksi sekaligus Mengurangi Saldo Aktif secara otomatis
+      function hapusRiwayatSatu(key) {
+        if (
+          !confirm(
+            "Apakah Anda yakin ingin membatalkan transaksi ini?\n\nSaldo aktif Anda juga akan otomatis berkurang sesuai nominal transaksi ini."
+          )
+        )
+          return;
+
+        const dbInstance = database || firebase.database();
+
+        // 1. Ambil detail data transaksi yang ingin dihapus terlebih dahulu
+        dbInstance.ref(`riwayat_token/${key}`).once("value")
+          .then((snapshot) => {
+            const transaksi = snapshot.val();
+            if (!transaksi) return;
+
+            const jumlahRefund = parseFloat(transaksi.jumlah || 0.0);
+
+            // 2. Baca saldo aktif saat ini di Firebase
+            return dbInstance.ref("total_rumah/sisa_kwh_aktif").once("value")
+              .then((saldoSnapshot) => {
+                const saldoLama = parseFloat(saldoSnapshot.val() || 0.0);
+                // Hitung saldo baru (tidak boleh minus di bawah 0)
+                const saldoBaru = Math.max(0.0, saldoLama - jumlahRefund);
+
+                // 3. Update saldo aktif baru ke Firebase
+                return dbInstance.ref("total_rumah").update({ sisa_kwh_aktif: saldoBaru });
+              })
+              .then(() => {
+                // 4. Hapus data transaksi dari riwayat_token
+                return dbInstance.ref(`riwayat_token/${key}`).remove();
+              });
+          })
+          .then(() => {
+            alert("Transaksi berhasil dibatalkan dan saldo aktif telah dikurangi!");
+          })
+          .catch((error) => {
+            alert("Gagal membatalkan transaksi: " + error.message);
+          });
+      }
+
+      // Fungsi Hapus Semua Transaksi sekaligus Me-reset Saldo Aktif kembali ke 0.0
+      function hapusSemuaRiwayatToken() {
+        if (
+          !confirm(
+            "⚠️ PERINGATAN KELAS BERBAHAYA!\n\nApakah Anda yakin ingin menghapus SELURUH riwayat transaksi dan ME-RESET saldo aktif kembali ke 0.0 kWh?"
+          )
+        )
+          return;
+
+        const dbInstance = database || firebase.database();
+
+        dbInstance.ref("riwayat_token").remove()
+          .then(() => {
+            // Set saldo aktif menjadi 0.0
+            return dbInstance.ref("total_rumah").update({ sisa_kwh_aktif: 0.0 });
+          })
+          .then(() => {
+            alert("Seluruh riwayat berhasil dibersihkan dan saldo di-reset ke 0 kWh!");
+          })
+          .catch((error) => {
+            alert("Gagal membersihkan database: " + error.message);
           });
       }
     </script>
