@@ -138,122 +138,143 @@ def update_sisa_kuota_dan_fuzzy():
 
     try:
         url_total = "https://aegis2429-default-rtdb.firebaseio.com/total_rumah.json"
-        response = requests.get(url_total)
-        data_total = response.json()
+        url_pengaturan = "https://aegis2429-default-rtdb.firebaseio.com/pengaturan.json"
+        
+        res_total = requests.get(url_total).json() or {}
+        res_pengaturan = requests.get(url_pengaturan).json() or {}
 
-        if data_total is not None:
-            # Baca sisa kuota (persen) langsung dari Firebase
-            sisa_kuota = float(
-                data_total.get("sisa_kuota", data_realtime.get("sisa_kuota", 100.0))
-            )
-            daya_skrg = float(data_total.get("daya", 0.0))
-            arus_skrg = float(data_total.get("arus", 0.0))
-            tegangan_skrg = float(data_total.get("tegangan", 0.0))
-            jam_skrg = datetime.now().hour
-            msg_telegram = ""
-            st_fuzzy = "AMAN"
-            p_relay = {}
+        # Membaca token baru yang diinput di Web & sisa kWh aktif saat ini
+        token_dibeli = float(res_pengaturan.get("token_dibeli", 0.0))
+        sisa_kwh_aktif = float(res_total.get("sisa_kwh_aktif", 0.0))
 
-            #  FASE KRITIS (sisa_kuota <= 10%)
+        # PROSES TOP-UP VOUCHER TOKEN BARU
+        if token_dibeli > 0.0:
+            sisa_kwh_aktif += token_dibeli
+            requests.patch(url_total, json={"sisa_kwh_aktif": sisa_kwh_aktif})
+            requests.patch(url_pengaturan, json={"token_dibeli": 0.0})
+            print(f"🔌 [VOUCHER] Berhasil menambahkan {token_dibeli} kWh ke meteran!")
 
-            if sisa_kuota <= 10.0:
-                st_fuzzy = "KRITIS"
-                if level_peringatan_terkirim < 6:
-                    MODE_SISTEM_GLOBAL = "matiin_paksa"
-                    p_relay = {f"{nama}_lampu": "OFF" for nama in DAFTAR_NAMA_RUANG}
-                    p_relay.update(
-                        {f"{nama}_colokan": "OFF" for nama in DAFTAR_NAMA_RUANG}
-                    )
+        # HITUNG DEKREMEN SALDO AKTIF BERDASARKAN BEBAN KONSUMSI DAYA AKTIF (tiap 5 detik)
+        daya_skrg = float(res_total.get("daya", 0.0))
+        
+        if sisa_kwh_aktif > 0.0 and daya_skrg > 0.0:
+            # Rumus konversi kWh dari Watt selama interval 5 detik
+            pengurangan_kwh = (daya_skrg * 5.0) / 3600000.0
+            sisa_kwh_aktif = max(0.0, sisa_kwh_aktif - pengurangan_kwh)
+            requests.patch(url_total, json={"sisa_kwh_aktif": sisa_kwh_aktif})
 
-                    eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
+        # MENGHITUNG PERSENTASE SISA KUOTA (0% s/d 100%)
+        # Asumsi skala kapasitas maksimal batas meteran adalah 100 kWh
+        KAPASITAS_METERAN_MAKS = 100.0
+        sisa_kuota = min(100.0, (sisa_kwh_aktif / KAPASITAS_METERAN_MAKS) * 100.0)
 
-                    msg_telegram = f"🚨 <b>FASE KRITIS (MERAH)</b> 🚨\nSisa kuota tinggal <b>{sisa_kuota}%</b>! Sistem mengambil alih dan <b>MEMUTUS LISTRIK</b> otomatis!"
-                    level_peringatan_terkirim = 6
-                    status_notif_terakhir = "KRITIS"
-                else:
-                    _, _, p_relay, _ = tentukan_aksi(
-                        sisa_kuota, jam_skrg, MODE_SISTEM_GLOBAL
-                    )
+        # Patch persentase sisa_kuota ke Firebase agar terbaca di dashboard & logika fuzzy
+        requests.patch(url_total, json={"sisa_kuota": round(sisa_kuota, 2)})
 
-            #  FASE PERINGATAN (11% s/d 30%)
+        arus_skrg = float(res_total.get("arus", 0.0))
+        tegangan_skrg = float(res_total.get("tegangan", 0.0))
+        jam_skrg = datetime.now().hour
+        msg_telegram = ""
+        st_fuzzy = "AMAN"
+        p_relay = {}
 
-            elif 11.0 <= sisa_kuota <= 30.0:
-                st_fuzzy = "PERINGATAN"
+        # FASE KRITIS (sisa_kuota <= 10%)
+        if sisa_kuota <= 10.0:
+            st_fuzzy = "KRITIS"
+            if level_peringatan_terkirim < 6:
+                MODE_SISTEM_GLOBAL = "matiin_paksa"
+                p_relay = {f"{nama}_lampu": "OFF" for nama in DAFTAR_NAMA_RUANG}
+                p_relay.update(
+                    {f"{nama}_colokan": "OFF" for nama in DAFTAR_NAMA_RUANG}
+                )
+
+                eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
+
+                msg_telegram = f"🚨 <b>FASE KRITIS (MERAH)</b> 🚨\nSisa kuota tinggal <b>{round(sisa_kuota, 2)}%</b> ({round(sisa_kwh_aktif, 3)} kWh)! Sistem mengambil alih dan <b>MEMUTUS LISTRIK</b> otomatis!"
+                level_peringatan_terkirim = 6
+                status_notif_terakhir = "KRITIS"
+            else:
                 _, _, p_relay, _ = tentukan_aksi(
                     sisa_kuota, jam_skrg, MODE_SISTEM_GLOBAL
                 )
 
-                if sisa_kuota <= 15.0 and level_peringatan_terkirim < 4:
-                    msg_telegram = f"⚠️ <b>PERINGATAN (LAST)</b> ⚠️\nSisa Kuota menipis ke <b>{sisa_kuota}%</b>.\nListrik akan diputus paksa sebentar lagi di bawah 10%!"
-                    level_peringatan_terkirim = 4
-                    status_notif_terakhir = "PERINGATAN_LAST"
-
-                elif sisa_kuota <= 25.0 and level_peringatan_terkirim < 2:
-                    msg_telegram = f"⚠️ <b>PERINGATAN (1)</b> ⚠️\nSisa Kuota: <b>{sisa_kuota}%</b>.\nSistem menunggu keputusan user."
-                    level_peringatan_terkirim = 2
-                    status_notif_terakhir = "PERINGATAN_1"
-
-            #  FASE AMAN (> 30%)
-
-            else:
-                level_peringatan_terkirim = 0
-                user_sudah_merespon = False
-                status_notif_terakhir = "AMAN"
-
-                # Pemulihan otomatis jika kuota kembali aman
-                if MODE_SISTEM_GLOBAL in ["mode_darurat", "matiin_paksa"]:
-                    if 6 <= jam_skrg < 18:
-                        MODE_SISTEM_GLOBAL = "optimasi_siang"
-                    else:
-                        MODE_SISTEM_GLOBAL = "optimasi_malam"
-
-                    eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
-                    bot_telinga.send_message(
-                        CHAT_ID,
-                        "✅ <b>SISTEM PULIH!</b>\nSisa kuota kembali aman. Fuzzy telah memulihkan listrik ke mode normal.",
-                        parse_mode="HTML",
-                    )
-
-                _, st_fuzzy_asli, p_relay, _ = tentukan_aksi(
-                    sisa_kuota, jam_skrg, MODE_SISTEM_GLOBAL
-                )
-                st_fuzzy = st_fuzzy_asli if st_fuzzy_asli != "" else "AMAN"
-
-            # Sinkronisasi ke Website & Firebase
-            data_realtime["status_fuzzy"] = st_fuzzy
-            data_realtime["sisa_kuota"] = sisa_kuota
-            data_realtime["daya"] = daya_skrg
-            data_realtime["arus"] = arus_skrg
-            data_realtime["tegangan"] = tegangan_skrg
-
-            url_total_update = (
-                "https://aegis2429-default-rtdb.firebaseio.com/total_rumah.json"
+        # FASE PERINGATAN (11% s/d 30%)
+        elif 11.0 <= sisa_kuota <= 30.0:
+            st_fuzzy = "PERINGATAN"
+            _, _, p_relay, _ = tentukan_aksi(
+                sisa_kuota, jam_skrg, MODE_SISTEM_GLOBAL
             )
-            requests.patch(url_total_update, json={"status_fuzzy": st_fuzzy})
 
-            try:
-                for nama in DAFTAR_NAMA_RUANG:
-                    url_ruangan = f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{nama}.json"
-                    data_update = {
-                        "status_lampu": (
-                            True if p_relay.get(f"{nama}_lampu") == "ON" else False
-                        ),
-                        "status_stopkontak": (
-                            True if p_relay.get(f"{nama}_colokan") == "ON" else False
-                        ),
-                    }
-                    requests.patch(url_ruangan, json=data_update)
+            if sisa_kuota <= 15.0 and level_peringatan_terkirim < 4:
+                msg_telegram = f"⚠️ <b>PERINGATAN (LAST)</b> ⚠️\nSisa Kuota menipis ke <b>{round(sisa_kuota, 2)}%</b> ({round(sisa_kwh_aktif, 3)} kWh).\nListrik akan diputus paksa sebentar lagi di bawah 10%!"
+                level_peringatan_terkirim = 4
+                status_notif_terakhir = "PERINGATAN_LAST"
 
-                if msg_telegram != "":
-                    try:
-                        bot_telinga.send_message(
-                            CHAT_ID, msg_telegram, parse_mode="HTML"
-                        )
-                    except Exception as e_tele:
-                        print(f"⚠️ Gagal kirim Telegram: {e_tele}")
+            elif sisa_kuota <= 25.0 and level_peringatan_terkirim < 2:
+                msg_telegram = f"⚠️ <b>PERINGATAN (1)</b> ⚠️\nSisa Kuota: <b>{round(sisa_kuota, 2)}%</b> ({round(sisa_kwh_aktif, 3)} kWh).\nSistem menunggu keputusan user."
+                level_peringatan_terkirim = 2
+                status_notif_terakhir = "PERINGATAN_1"
 
-            except Exception as e_relay_error:
-                print(f"❌ Gagal update status relay ke Firebase: {e_relay_error}")
+        # FASE AMAN (> 30%)
+        else:
+            level_peringatan_terkirim = 0
+            user_sudah_merespon = False
+            status_notif_terakhir = "AMAN"
+
+            # Pemulihan otomatis jika kuota kembali aman
+            if MODE_SISTEM_GLOBAL in ["mode_darurat", "matiin_paksa"]:
+                if 6 <= jam_skrg < 18:
+                    MODE_SISTEM_GLOBAL = "optimasi_siang"
+                else:
+                    MODE_SISTEM_GLOBAL = "optimasi_malam"
+
+                eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
+                bot_telinga.send_message(
+                    CHAT_ID,
+                    "✅ <b>SISTEM PULIH!</b>\nSisa kuota kembali aman. Fuzzy telah memulihkan listrik ke mode normal.",
+                    parse_mode="HTML",
+                )
+
+            _, st_fuzzy_asli, p_relay, _ = tentukan_aksi(
+                sisa_kuota, jam_skrg, MODE_SISTEM_GLOBAL
+            )
+            st_fuzzy = st_fuzzy_asli if st_fuzzy_asli != "" else "AMAN"
+
+        # Sinkronisasi ke Website & Firebase
+        data_realtime["status_fuzzy"] = st_fuzzy
+        data_realtime["sisa_kuota"] = round(sisa_kuota, 2)
+        data_realtime["daya"] = daya_skrg
+        data_realtime["arus"] = arus_skrg
+        data_realtime["tegangan"] = tegangan_skrg
+
+        url_total_update = (
+            "https://aegis2429-default-rtdb.firebaseio.com/total_rumah.json"
+        )
+        requests.patch(url_total_update, json={"status_fuzzy": st_fuzzy})
+
+        try:
+            for nama in DAFTAR_NAMA_RUANG:
+                url_ruangan = f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{nama}.json"
+                data_update = {
+                    "status_lampu": (
+                        True if p_relay.get(f"{nama}_lampu") == "ON" else False
+                    ),
+                    "status_stopkontak": (
+                        True if p_relay.get(f"{nama}_colokan") == "ON" else False
+                    ),
+                }
+                requests.patch(url_ruangan, json=data_update)
+
+            if msg_telegram != "":
+                try:
+                    bot_telinga.send_message(
+                        CHAT_ID, msg_telegram, parse_mode="HTML"
+                    )
+                except Exception as e_tele:
+                    print(f"⚠️ Gagal kirim Telegram: {e_tele}")
+
+        except Exception as e_relay_error:
+            print(f"❌ Gagal update status relay ke Firebase: {e_relay_error}")
 
     except Exception as e:
         print(f"❌ [AEGIS] Error di update_sisa_kuota_dan_fuzzy: {e}")

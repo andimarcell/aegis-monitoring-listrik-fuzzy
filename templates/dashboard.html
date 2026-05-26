@@ -659,7 +659,7 @@
         </div>
         <div class="col-md-6">
           <div
-            class="card-custom h-100 d-flex flex-column justify-content-center text-center"
+             class="card-custom h-100 d-flex flex-column justify-content-center text-center"
           >
             <small class="text-custom-muted d-block fw-bold mb-2"
               >STATUS TOKEN SAAT INI</small
@@ -677,10 +677,12 @@
       <div class="row mt-4">
         <div class="col-12">
           <div class="card-custom">
-            <h5 class="fw-bold mb-3">
-              <i class="fa-solid fa-clock-rotate-left me-2 text-info"></i
-              >Riwayat Pembelian
-            </h5>
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <h5 class="fw-bold m-0">
+                <i class="fa-solid fa-clock-rotate-left me-2 text-info"></i
+                >Riwayat Pembelian
+              </h5>
+            </div>
             <div class="table-responsive">
               <table class="table table-hover mb-0">
                 <thead>
@@ -867,6 +869,7 @@
       let grafikDaya = [];
       let isRuanganRendered = false; // Mencegah kedip ulang jika tab sudah digambar
       let chartBulanan = null;
+      let database = null; // Variabel database global
 
       function updateSensor() {
         // Inisialisasi Firebase
@@ -876,17 +879,52 @@
         if (!firebase.apps.length) {
           firebase.initializeApp(firebaseConfig);
         }
-        const database = firebase.database();
+        database = firebase.database(); // Memakai instansi database global
 
-        // Tarik Data Otomatis
+        // Realtime Listener untuk Riwayat Pembelian Token (Tanpa Tombol Hapus / Read-Only)
+        database.ref("riwayat_token").on("value", (snapshot) => {
+          const tabel = document.getElementById("tabel-riwayat-token");
+          if (!tabel) return;
+
+          tabel.innerHTML = ""; // Bersihkan tabel sebelum render ulang
+          const dataRiwayat = snapshot.val();
+
+          if (!dataRiwayat) {
+            tabel.innerHTML = `
+              <tr>
+                <td colspan="3" class="text-center small text-custom-muted">
+                  Belum ada riwayat terekam
+                </td>
+              </tr>`;
+            return;
+          }
+
+          // Render baris data secara read-only (Data terbaru di atas)
+          const keys = Object.keys(dataRiwayat).reverse();
+          keys.forEach((key) => {
+            const item = dataRiwayat[key];
+            tabel.innerHTML += `
+              <tr>
+                <td>${item.tanggal}</td>
+                <td class="text-warning fw-bold">${item.jumlah} kWh</td>
+                <td><span class="badge bg-success">${item.status}</span></td>
+              </tr>`;
+          });
+        });
+
+        // Tarik Data Otomatis Global
         database.ref("/").on("value", (snapshot) => {
           const data = snapshot.val();
           if (data) {
             console.log("Data Firebase Masuk:", data);
-            if (data.pengaturan) {
-              document.getElementById("val-sisa-token-total").innerText =
-                (data.pengaturan.token_dibeli || 0) + " kWh";
+
+            // Perbaikan Display Status Token Saat Ini menggunakan sisa_kwh_aktif hasil kalkulasi real-time
+            if (data.total_rumah) {
+              const t = data.total_rumah;
+              const sisaKwh = t.sisa_kwh_aktif !== undefined ? t.sisa_kwh_aktif : (t.sisa_kuota || 0);
+              document.getElementById("val-sisa-token-total").innerText = Number(sisaKwh).toFixed(2) + " kWh";
             }
+
             document.getElementById("aegis-global-msg").style.backgroundColor =
               "#198754"; // Mengubah warna spanduk menjadi Hijau (Success)
             document.getElementById("aegis-msg-title").innerText =
@@ -895,6 +933,7 @@
               "Sistem cerdas AEGIS berhasil tersinkronisasi penuh dengan cloud.";
             document.getElementById("aegis-icon").className =
               "fa-solid fa-circle-check fs-2 me-3"; // Mengubah ikon spinner menjadi check-mark
+            
             // Update Panel Total
             if (data.total_rumah) {
               const t = data.total_rumah;
@@ -1363,25 +1402,32 @@
         updateSensor();
       });
 
+      // Fungsi Simpan Token Baru ke Firebase dengan Riwayat Pembelian yang Presisi
       function simpanTokenKeFirebase() {
         const nilaiToken = document.getElementById("input-token-baru").value;
         if (!nilaiToken) return alert("Masukan nilai token terlebih dahulu.");
 
-        firebase
-          .database()
+        const dbInstance = database || firebase.database();
+        const tgl = new Date().toLocaleString("id-ID"); 
+
+        dbInstance
           .ref("pengaturan/token_dibeli")
           .set(parseFloat(nilaiToken))
           .then(() => {
-            alert("Token tersimpan di Firebase!");
-
-            const tabel = document.getElementById("tabel-riwayat-token");
-            const tgl = new Date().toLocaleString("id-ID");
-            const row = `<tr><td>${tgl}</td><td class="text-warning fw-bold">${nilaiToken} kWh</td><td><span class="badge bg-success">Berhasil</span></td></tr>`;
-
-            if (tabel.innerText.includes("Belum ada")) tabel.innerHTML = "";
-            tabel.innerHTML = row + tabel.innerHTML;
-
+            // Simpan transaksi secara permanen ke riwayat_token di cloud
+            return dbInstance.ref("riwayat_token").push({
+              tanggal: tgl,
+              jumlah: parseFloat(nilaiToken),
+              status: "Berhasil",
+            });
+          })
+          .then(() => {
+            alert("Token berhasil dibeli dan riwayat tersimpan di cloud!");
             document.getElementById("input-token-baru").value = "";
+          })
+          .catch((error) => {
+            console.error("Gagal transaksi:", error);
+            alert("Terjadi kesalahan pengiriman ke Firebase.");
           });
       }
 
