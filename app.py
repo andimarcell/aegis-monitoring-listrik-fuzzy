@@ -116,8 +116,8 @@ def update_sisa_kuota_dan_fuzzy():
         data_total = response.json()
 
         if data_total is not None:
-            sisa_kuota = float(data_total.get('sisa_kuota', data_realtime.get('sisa_kuota', 0)))
-            kwh = float(data_total.get('kwh_total', 0.0)) 
+            # Baca sisa kuota (persen) langsung dari Firebase
+            sisa_kuota = float(data_total.get('sisa_kuota', data_realtime.get('sisa_kuota', 100.0)))
             daya_skrg = float(data_total.get('daya', 0.0))
             arus_skrg = float(data_total.get('arus', 0.0))
             tegangan_skrg = float(data_total.get('tegangan', 0.0))
@@ -126,8 +126,10 @@ def update_sisa_kuota_dan_fuzzy():
             st_fuzzy = "AMAN"
             p_relay = {}
 
-            # FASE KRITIS (>= 0.05 kWh)
-            if kwh >= 0.05:
+
+            #  FASE KRITIS (sisa_kuota <= 10%)
+
+            if sisa_kuota <= 10.0:
                 st_fuzzy = "KRITIS"
                 if level_peringatan_terkirim < 6:
                     MODE_SISTEM_GLOBAL = "matiin_paksa"
@@ -136,48 +138,38 @@ def update_sisa_kuota_dan_fuzzy():
                     
                     eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
                     
-                    msg_telegram = f"🚨 <b>FASE KRITIS (MERAH)</b> 🚨\nBatas 0.05 kWh tercapai! Sistem mengambil alih dan <b>MEMUTUS LISTRIK</b> otomatis!"
+                    msg_telegram = f"🚨 <b>FASE KRITIS (MERAH)</b> 🚨\nSisa kuota tinggal <b>{sisa_kuota}%</b>! Sistem mengambil alih dan <b>MEMUTUS LISTRIK</b> otomatis!"
                     level_peringatan_terkirim = 6
                     status_notif_terakhir = "KRITIS"
                 else:
                     _, _, p_relay, _ = tentukan_aksi(sisa_kuota, jam_skrg, MODE_SISTEM_GLOBAL)
 
-            # FASE PERINGATAN (>= 0.03 kWh)
-            elif kwh >= 0.03:
+
+            #  FASE PERINGATAN (11% s/d 30%)
+
+            elif 11.0 <= sisa_kuota <= 30.0:
                 st_fuzzy = "PERINGATAN"
                 _, _, p_relay, _ = tentukan_aksi(sisa_kuota, jam_skrg, MODE_SISTEM_GLOBAL)
                 
-                if kwh >= 0.048 and level_peringatan_terkirim < 5:
-                    msg_telegram = f"🚨 <b>PEMUTUSAN LISTRIK (KRITIS)</b> 🚨\nPemakaian mencapai <b>{kwh} kWh</b>.\nBatas kuota habis. Sistem memutus aliran listrik sekarang!"
-                    level_peringatan_terkirim = 5
-                    status_notif_terakhir = "KRITIS_EXECUTED"
-
-                if kwh >= 0.045 and level_peringatan_terkirim < 4:
-                    msg_telegram = f"⚠️ <b>PERINGATAN (LAST)</b> ⚠️\nPemakaian: <b>{kwh} kWh</b>.\nListrik akan diputus paksa sebentar lagi di 0.05 kWh!"
+                if sisa_kuota <= 15.0 and level_peringatan_terkirim < 4:
+                    msg_telegram = f"⚠️ <b>PERINGATAN (LAST)</b> ⚠️\nSisa Kuota menipis ke <b>{sisa_kuota}%</b>.\nListrik akan diputus paksa sebentar lagi di bawah 10%!"
                     level_peringatan_terkirim = 4
                     status_notif_terakhir = "PERINGATAN_LAST"
                     
-                elif kwh >= 0.04 and level_peringatan_terkirim < 3:
-                    msg_telegram = f"⚠️ <b>PERINGATAN (3)</b> ⚠️\nPemakaian naik ke <b>{kwh} kWh</b>.\nSistem menunggu keputusan user."
-                    level_peringatan_terkirim = 3
-                    status_notif_terakhir = "PERINGATAN_3"
-                    
-                elif kwh >= 0.035 and level_peringatan_terkirim < 2:
-                    msg_telegram = f"⚠️ <b>PERINGATAN (2)</b> ⚠️\nPemakaian naik ke <b>{kwh} kWh</b>.\nSegera tentukan aksi!"
+                elif sisa_kuota <= 25.0 and level_peringatan_terkirim < 2:
+                    msg_telegram = f"⚠️ <b>PERINGATAN (1)</b> ⚠️\nSisa Kuota: <b>{sisa_kuota}%</b>.\nSistem menunggu keputusan user."
                     level_peringatan_terkirim = 2
-                    status_notif_terakhir = "PERINGATAN_2"
-                    
-                elif kwh >= 0.03 and kwh < 0.035 and level_peringatan_terkirim < 1:
-                    msg_telegram = f"⚠️ <b>PERINGATAN (1)</b> ⚠️\nPemakaian mencapai <b>{kwh} kWh</b>.\nSistem menunggu keputusan user."
-                    level_peringatan_terkirim = 1
                     status_notif_terakhir = "PERINGATAN_1"
 
-            # FASE AMAN (< 0.03 kWh)
+
+            #  FASE AMAN (> 30%)
+
             else:
                 level_peringatan_terkirim = 0 
                 user_sudah_merespon = False
                 status_notif_terakhir = "AMAN"
                 
+                # Pemulihan otomatis jika kuota kembali aman
                 if MODE_SISTEM_GLOBAL in ["mode_darurat", "matiin_paksa"]:
                     if 6 <= jam_skrg < 18:
                         MODE_SISTEM_GLOBAL = "optimasi_siang"
@@ -185,7 +177,7 @@ def update_sisa_kuota_dan_fuzzy():
                         MODE_SISTEM_GLOBAL = "optimasi_malam"
                         
                     eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
-                    bot_telinga.send_message(CHAT_ID, "✅ <b>SISTEM PULIH!</b>\nKuota kembali aman. Fuzzy telah memulihkan listrik ke mode normal.", parse_mode="HTML")
+                    bot_telinga.send_message(CHAT_ID, "✅ <b>SISTEM PULIH!</b>\nSisa kuota kembali aman. Fuzzy telah memulihkan listrik ke mode normal.", parse_mode="HTML")
 
                 _, st_fuzzy_asli, p_relay, _ = tentukan_aksi(sisa_kuota, jam_skrg, MODE_SISTEM_GLOBAL)
                 st_fuzzy = st_fuzzy_asli if st_fuzzy_asli != "" else "AMAN"

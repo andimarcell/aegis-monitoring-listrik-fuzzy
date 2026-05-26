@@ -831,22 +831,26 @@
                 arusAsli.toFixed(2) + " A";
 
               // Update Status Global
+              let batasDayaRumah = 900; // <--- Sesuaikan batas daya rumah Anda (misal 900 Watt)
+              let persenBeban = Math.round((dayaAsli / batasDayaRumah) * 100);
+              if (persenBeban > 100) persenBeban = 100; // Batasi maksimal 100%
+
               document.getElementById("val-beban").innerText =
-                (t.beban || 0) + "%";
+                persenBeban + "%";
               document.getElementById("val-kuota").innerText =
                 (t.sisa_kuota || 0) + "%";
               document.getElementById("val-fuzzy").innerText =
                 t.status_fuzzy || "AMAN";
 
-              // Update Bar Beban
+              // Update Bar Beban secara visual
               const bar = document.getElementById("bar-beban");
               if (bar) {
-                let nilaiBeban = t.beban || 0;
-                bar.style.width = nilaiBeban + "%";
-                if (nilaiBeban > 80) bar.className = "progress-bar bg-danger";
-                else if (nilaiBeban > 50)
-                  bar.className = "progress-bar bg-warning";
-                else bar.className = "progress-bar bg-info";
+                bar.style.width = persenBeban + "%";
+                if (persenBeban > 80)
+                  bar.className = "progress-bar bg-danger"; // Merah jika overload
+                else if (persenBeban > 50)
+                  bar.className = "progress-bar bg-warning"; // Kuning jika waspada
+                else bar.className = "progress-bar bg-info"; // Biru jika aman
               }
 
               // Update Grafik Realtime (Menggunakan dayaAsli yang presisi)
