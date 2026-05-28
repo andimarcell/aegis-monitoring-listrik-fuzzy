@@ -2,20 +2,20 @@ import json
 import paho.mqtt.client as mqtt
 import telebot
 import threading
-import requests 
+import requests
 from datetime import datetime
 from logika_kontrol import tentukan_aksi
 
 # =======================================================
 # 1. KONFIGURASI SISTEM
 # =======================================================
-TOKEN_BOT = "8057204781:AAFs-O-PN4S096GSUE4RqfRTQ8pMcDfwEZw" 
-CHAT_ID = "1374058846"     
+TOKEN_BOT = "8057204781:AAFs-O-PN4S096GSUE4RqfRTQ8pMcDfwEZw"
+CHAT_ID = "1374058846"
 bot = telebot.TeleBot(TOKEN_BOT)
 
 BROKER = "broker.hivemq.com"
 PORT = 1883
-TOPIC_SENSOR = "aegis_energy/sensor_esp32"  
+TOPIC_SENSOR = "aegis_energy/sensor_esp32"
 TOPIC_RELAY = "aegis_energy/kontrol_relay"
 
 # Variabel Global untuk menyimpan memori
@@ -24,14 +24,15 @@ data_terakhir = {
     "waktu_sekarang": 0,
     "status": "Belum ada data",
     "nilai_fuzzy": 0,
-    "perintah_relay": {}
+    "perintah_relay": {},
 }
 
-mode_sistem = "optimasi_malam" # Mode bawaan saat pertama kali nyala
+mode_sistem = "optimasi_malam"  # Mode bawaan saat pertama kali nyala
 
 # =======================================================
 # 2. LOGIKA TELEGRAM (KOKI 1 - MANDIRI & FLEKSIBEL)
 # =======================================================
+
 
 # Fungsi Pembantu 1: Narik data langsung dari Website/Firebase
 def ambil_data_website():
@@ -39,96 +40,113 @@ def ambil_data_website():
         url = "https://aegis2429-default-rtdb.firebaseio.com/total_rumah.json"
         respon = requests.get(url)
         data = respon.json()
-        kuota = data.get('sisa_kuota', 0) if data else 0
-        waktu = data.get('waktu_sekarang', datetime.now().hour) if data else datetime.now().hour
+        kuota = data.get("sisa_kuota", 0) if data else 0
+        waktu = (
+            data.get("waktu_sekarang", datetime.now().hour)
+            if data
+            else datetime.now().hour
+        )
         return kuota, waktu
     except Exception as e:
         print(f"❌ Gagal akses Firebase: {e}")
-        return data_terakhir.get('sisa_kuota', 0), 12
+        return data_terakhir.get("sisa_kuota", 0), 12
+
 
 def eksekusi_instan(mode_baru):
     global mode_sistem
     mode_sistem = mode_baru
-    
+
     kuota, waktu = ambil_data_website()
-    
+
     # Otak Fuzzy bekerja
-    angka_fuzzy, teks_status, aksi_relay, pesan_tele = tentukan_aksi(kuota, waktu, mode_sistem)
-    
+    angka_fuzzy, teks_status, aksi_relay, pesan_tele = tentukan_aksi(
+        kuota, waktu, mode_sistem
+    )
+
     # 1. TEMBAK KE HARDWARE (VIA MQTT)
     # Tetap kirim ON/OFF untuk ESP32 karena hardware biasanya baca teks
     paket_instan = {
         "nilai_fuzzy": round(angka_fuzzy, 2),
         "status_teks": teks_status,
         "perintah_relay": aksi_relay,
-        "mode_sistem": mode_sistem
+        "mode_sistem": mode_sistem,
     }
     try:
         client_instan = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1)
         client_instan.connect(BROKER, PORT, 60)
         client_instan.publish(TOPIC_RELAY, json.dumps(paket_instan))
         client_instan.disconnect()
-    except: pass
-        
+    except:
+        pass
+
     # 2. TEMBAK KE WEBSITE (VIA FIREBASE) - VERSI NAMA KE NOMOR
     try:
         # Daftar nama ruangan urut sesuai dengan index Firebase (0 sampai 4)
         DAFTAR_NAMA_RUANG = [
-              "Kamar_Linggar",   # Ini akan jadi Index 0
-              "Kamar_Yu_Anes",   # Ini akan jadi Index 1
-              "Kamar_Yu_Gita",   # Ini akan jadi Index 2
-              "Ruang_MesinCuci", # Ini akan jadi Index 3
-              "Tempat_Jemuran"   # Ini akan jadi Index 4
+            "Kamar_Linggar",  # Ini akan jadi Index 0
+            "Kamar_Yu_Anes",  # Ini akan jadi Index 1
+            "Kamar_Yu_Gita",  # Ini akan jadi Index 2
+            "Ruang_MesinCuci",  # Ini akan jadi Index 3
+            "Tempat_Jemuran",  # Ini akan jadi Index 4
         ]
-        
+
         # Loop pakai enumerate biar dapat nomor index (i) dan nama ruangannya
         for i, nama in enumerate(DAFTAR_NAMA_RUANG):
-            url_ruangan = f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{i}.json"
-            
+            url_ruangan = (
+                f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{i}.json"
+            )
+
             # Ambil status dari aksi_relay pakai NAMA ASLI (Biar nyambung sama Fuzzy)
             lampu_bool = True if aksi_relay.get(f"{nama}_lampu") == "ON" else False
             colokan_bool = True if aksi_relay.get(f"{nama}_colokan") == "ON" else False
-            
+
             # Kirim dengan nama variabel status_lampu & status_stopkontak sesuai Firebase
             data_update = {
                 "status_lampu": lampu_bool,
-                "status_stopkontak": colokan_bool
+                "status_stopkontak": colokan_bool,
             }
-            
+
             requests.patch(url_ruangan, json=data_update)
-            
+
         print("✅ [KILAT] Saklar Website Berhasil Update Pakai Format Nama!")
     except Exception as e:
         print(f"⚠️ Gagal update website: {e}")
 
-@bot.message_handler(commands=['status'])
+
+@bot.message_handler(commands=["status"])
 def cek_status(message):
     print(f"📥 [TELEGRAM] Membaca Firebase untuk status...")
     kuota, waktu = ambil_data_website()
     _, _, teks_status, _ = eksekusi_instan(mode_sistem)
-    mode_rapi = mode_sistem.replace('_', ' ').title()
-    
-    teks = (f"🏠 <b>STATUS RUMAH (SINKRON WEB)</b>\n\n"
-            f"🔋 Sisa Kuota: <b>{kuota}%</b>\n"
-            f"⏰ Jam Sistem: {waktu}:00\n"
-            f"📊 Status Fuzzy: {teks_status}\n"
-            f"⚙️ Mode Aktif: {mode_rapi}")
+    mode_rapi = mode_sistem.replace("_", " ").title()
+
+    teks = (
+        f"🏠 <b>STATUS RUMAH (SINKRON WEB)</b>\n\n"
+        f"🔋 Sisa Kuota: <b>{kuota}%</b>\n"
+        f"⏰ Jam Sistem: {waktu}:00\n"
+        f"📊 Status Fuzzy: {teks_status}\n"
+        f"⚙️ Mode Aktif: {mode_rapi}"
+    )
     bot.reply_to(message, teks, parse_mode="HTML")
 
-@bot.message_handler(commands=['tagihan'])
+
+@bot.message_handler(commands=["tagihan"])
 def estimasi_tagihan(message):
     kuota, _ = ambil_data_website()
     estimasi_rupiah = kuota * 1500
-    teks = (f"💰 <b>ESTIMASI SALDO LISTRIK</b>\n\n"
-            f"Berdasarkan sisa kuota Web ({kuota}%), saldo token Anda:\n"
-            f"<b>Rp {estimasi_rupiah:,.0f}</b>")
+    teks = (
+        f"💰 <b>ESTIMASI SALDO LISTRIK</b>\n\n"
+        f"Berdasarkan sisa kuota Web ({kuota}%), saldo token Anda:\n"
+        f"<b>Rp {estimasi_rupiah:,.0f}</b>"
+    )
     bot.reply_to(message, teks, parse_mode="HTML")
 
-@bot.message_handler(commands=['cek_ruangan'])
+
+@bot.message_handler(commands=["cek_ruangan"])
 def cek_ruangan(message):
     print(f"📥 [TELEGRAM] Menjalankan Fuzzy kilat untuk cek ruangan...")
     _, _, _, relay = eksekusi_instan(mode_sistem)
-    
+
     teks = "🚪 <b>STATUS 6 RUANGAN TERKINI</b>\n\n"
     for i in range(1, 7):
         lampu = relay.get(f"ruang{i}_lampu", "OFF")
@@ -136,43 +154,64 @@ def cek_ruangan(message):
         teks += f"🔹 Ruang {i} [Lampu: {lampu}, Colokan: {colokan}]\n"
     bot.reply_to(message, teks, parse_mode="HTML")
 
-@bot.message_handler(commands=['nyalakan_semua', 'padamkan_semua', 'mode_siang', 'mode_malam', 'mode_darurat'])
+
+@bot.message_handler(
+    commands=[
+        "nyalakan_semua",
+        "padamkan_semua",
+        "mode_siang",
+        "mode_malam",
+        "mode_darurat",
+    ]
+)
 def kontrol_mode(message):
-    perintah = message.text.replace('/', '')
-    
+    perintah = message.text.replace("/", "")
+
     # Terjemahkan ketikan user jadi mode sistem
-    if "nyalakan" in perintah: mode_baru = "open_loop"
-    elif "padamkan" in perintah: mode_baru = "matiin_paksa"
-    elif "siang" in perintah: mode_baru = "optimasi_siang"
-    elif "malam" in perintah: mode_baru = "optimasi_malam"
-    elif "darurat" in perintah: mode_baru = "matiin_paksa"
-    else: mode_baru = mode_sistem
-    
+    if "nyalakan" in perintah:
+        mode_baru = "open_loop"
+    elif "padamkan" in perintah:
+        mode_baru = "matiin_paksa"
+    elif "siang" in perintah:
+        mode_baru = "optimasi_siang"
+    elif "malam" in perintah:
+        mode_baru = "optimasi_malam"
+    elif "darurat" in perintah:
+        mode_baru = "matiin_paksa"
+    else:
+        mode_baru = mode_sistem
+
     # EKSEKUSI LANGSUNG!
     _, _, status, _ = eksekusi_instan(mode_baru)
-    
-    mode_rapi = mode_baru.replace('_', ' ').title()
-    teks = (f"⚡ <b>PERINTAH {mode_rapi.upper()} DIEKSEKUSI!</b>\n\n"
-            f"Sistem langsung mengambil alih komando dari Cloud.\n"
-            f"Status Sistem: <b>{status}</b>")
+
+    mode_rapi = mode_baru.replace("_", " ").title()
+    teks = (
+        f"⚡ <b>PERINTAH {mode_rapi.upper()} DIEKSEKUSI!</b>\n\n"
+        f"Sistem langsung mengambil alih komando dari Cloud.\n"
+        f"Status Sistem: <b>{status}</b>"
+    )
     bot.reply_to(message, teks, parse_mode="HTML")
 
-@bot.message_handler(commands=['help', 'bantuan'])
+
+@bot.message_handler(commands=["help", "bantuan"])
 def kirim_bantuan(message):
     nama_user = message.from_user.first_name
-    teks = (f"🤖 <b>PANDUAN BOT AEGIS ENERGY</b>\n\n"
-            f"Hallo {nama_user}! Sistem sekarang tersinkronisasi penuh dengan Website.\n\n"
-            "<b>1. Monitoring Realtime</b>\n"
-            "/status - Cek Kuota di Firebase\n"
-            "/tagihan - Cek Sisa Rupiah\n"
-            "/cek_ruangan - Cek Relay saat ini\n\n"
-            "<b>2. Kendali Instan (Tanpa Nunggu Alat)</b>\n"
-            "/nyalakan_semua - Paksa nyala semua\n"
-            "/padamkan_semua - Paksa mati semua\n"
-            "/mode_siang - Aktifkan mode siang\n"
-            "/mode_malam - Aktifkan mode malam\n"
-            "/mode_darurat - Eksekusi mode krisis")
+    teks = (
+        f"🤖 <b>PANDUAN BOT AEGIS ENERGY</b>\n\n"
+        f"Hallo {nama_user}! Sistem sekarang tersinkronisasi penuh dengan Website.\n\n"
+        "<b>1. Monitoring Realtime</b>\n"
+        "/status - Cek Kuota di Firebase\n"
+        "/tagihan - Cek Sisa Rupiah\n"
+        "/cek_ruangan - Cek Relay saat ini\n\n"
+        "<b>2. Kendali Instan (Tanpa Nunggu Alat)</b>\n"
+        "/nyalakan_semua - Paksa nyala semua\n"
+        "/padamkan_semua - Paksa mati semua\n"
+        "/mode_siang - Aktifkan mode siang\n"
+        "/mode_malam - Aktifkan mode malam\n"
+        "/mode_darurat - Eksekusi mode krisis"
+    )
     bot.reply_to(message, teks, parse_mode="HTML")
+
 
 # =======================================================
 # 3. LOGIKA MQTT (KOKI 2 - DAPUR ESP32)
@@ -182,15 +221,16 @@ def saat_terhubung(client, userdata, flags, rc):
     client.subscribe(TOPIC_SENSOR)
     print(f"🎧 Mendengarkan pesan dari ESP32 di topik: {TOPIC_SENSOR}")
 
+
 def saat_pesan_diterima(client, userdata, msg):
     try:
         # 1. URUTAN NAMA RUANGAN (SINKRON DENGAN APP.PY & LINGGAR)
         DAFTAR_NAMA_RUANG = [
-            "Kamar_Linggar",   # Index 0
-            "Kamar_Yu_Anes",   # Index 1
-            "Kamar_Yu_Gita",   # Index 2
-            "Ruang_MesinCuci", # Index 3
-            "Tempat_Jemuran"   # Index 4
+            "Kamar_Linggar",  # Index 0
+            "Kamar_Yu_Anes",  # Index 1
+            "Kamar_Yu_Gita",  # Index 2
+            "Ruang_MesinCuci",  # Index 3
+            "Tempat_Jemuran",  # Index 4
         ]
 
         # 2. Ambil data dari ESP32 Linggar
@@ -199,11 +239,11 @@ def saat_pesan_diterima(client, userdata, msg):
         i = payload.get("arus", 0)
         p = payload.get("daya", 0)
         kwh_skrg = payload.get("kwh", 0)
-        
+
         # Ambil sisa kuota asli (Bisa dari ESP32 atau tarik dari Firebase)
         url_total = "https://aegis2429-default-rtdb.firebaseio.com/total_rumah.json"
         res_total = requests.get(url_total).json()
-        kuota_asli = float(res_total.get('sisa_kuota', 0)) if res_total else 100.0
+        kuota_asli = float(res_total.get("sisa_kuota", 0)) if res_total else 100.0
 
         # 3. Hitung Fuzzy Logic (Otak AEGIS)
         jam_sekarang = datetime.now().hour
@@ -213,19 +253,28 @@ def saat_pesan_diterima(client, userdata, msg):
 
         # 4. UPDATE TOTAL RUMAH (PATH SESUAI REQUEST LINGGAR)
         # Kita hanya update status fuzzy & beban, biarkan V, I, P diupdate ESP32
-        requests.patch(url_total, json={
-            "status_fuzzy": teks_status,
-            "beban": round((p / 900) * 100, 1) # Hitung beban real-time
-        })
+        requests.patch(
+            url_total,
+            json={
+                "status_fuzzy": teks_status,
+                "beban": round((p / 900) * 100, 1),  # Hitung beban real-time
+            },
+        )
 
         # 5. UPDATE STATUS RELAY PER RUANGAN (BIAR WEB & ALAT SINKRON)
         for idx, nama in enumerate(DAFTAR_NAMA_RUANG):
-            url_ruangan = f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{idx}.json"
-            
+            url_ruangan = (
+                f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{idx}.json"
+            )
+
             # Cek perintah dari Fuzzy (perintah_relay) menggunakan nama asli
             status_update = {
-                "status_lampu": True if perintah_relay.get(f"{nama}_lampu") == "ON" else False,
-                "status_stopkontak": True if perintah_relay.get(f"{nama}_colokan") == "ON" else False
+                "status_lampu": (
+                    True if perintah_relay.get(f"{nama}_lampu") == "ON" else False
+                ),
+                "status_stopkontak": (
+                    True if perintah_relay.get(f"{nama}_colokan") == "ON" else False
+                ),
             }
             requests.patch(url_ruangan, json=status_update)
 
@@ -234,23 +283,44 @@ def saat_pesan_diterima(client, userdata, msg):
 
         # 7. Notifikasi Telegram (Hanya jika KRITIS)
         if teks_status in ["KRITIS", "SANGAT KRITIS"]:
-            bot.send_message(CHAT_ID, f"⚠️ *PERINGATAN:* {pesan_tele}", parse_mode="Markdown")
+            bot.send_message(
+                CHAT_ID, f"⚠️ *PERINGATAN:* {pesan_tele}", parse_mode="Markdown"
+            )
 
         print(f"✅ Data Terproses: {teks_status} | Beban: {persen_beban}%")
 
     except Exception as e:
         print(f"❌ Gagal memproses pesan MQTT: {e}")
 
+
 # =======================================================
 # 4. MESIN UTAMA (MENJALANKAN KEDUA KOKI BERSAMAAN)
 # =======================================================
-if __name__ == '__main__':
+
+
+def jalankan_mqtt():
+    try:
+        # Inisialisasi client MQTT dengan Callback API versi 1 (standar paho-mqtt lama/baru)
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1)
+        client.on_connect = saat_terhubung
+        client.on_message = saat_pesan_diterima
+
+        print("🔌 Menghubungkan ke Broker HiveMQ...")
+        client.connect(BROKER, PORT, 60)
+
+        # loop_forever() membuat koneksi terus standby mendengarkan data dari ESP32
+        client.loop_forever()
+    except Exception as e:
+        print(f"❌ [MQTT] Gagal menjalankan loop MQTT: {e}")
+
+
+if __name__ == "__main__":
     print("🚀 Aegis Energy System (Multi-thread) Started...")
-    
+
     # Koki 2 disuruh kerja di background (Daemon Thread)
     thread_mqtt = threading.Thread(target=jalankan_mqtt, daemon=True)
     thread_mqtt.start()
-    
+
     # Koki 1 disuruh kerja di kasir (Main Thread - Telinga Bot)
     print("🤖 Bot Telegram Siap Menerima Perintah!")
     bot.polling(none_stop=True)
