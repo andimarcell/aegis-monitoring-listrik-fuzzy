@@ -3,13 +3,14 @@ import paho.mqtt.client as mqtt
 import telebot
 import threading
 import requests
+import time
 from datetime import datetime
 from logika_kontrol import tentukan_aksi
 
 # =======================================================
 # 1. KONFIGURASI SISTEM
 # =======================================================
-TOKEN_BOT = "8057204781:AAFs-O-PN4S096GSUE4RqfRTQ8pMcDfwEZw"
+TOKEN_BOT = "8266695014:AAHEhn-oXQNct-L3x2ulkVq8xwFhK5l9OtA"
 CHAT_ID = "1374058846"
 bot = telebot.TeleBot(TOKEN_BOT)
 
@@ -72,7 +73,7 @@ def eksekusi_instan(mode_baru):
         "mode_sistem": mode_sistem,
     }
     try:
-        client_instan = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1)
+        client_instan = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         client_instan.connect(BROKER, PORT, 60)
         client_instan.publish(TOPIC_RELAY, json.dumps(paket_instan))
         client_instan.disconnect()
@@ -93,7 +94,7 @@ def eksekusi_instan(mode_baru):
         # Loop pakai enumerate biar dapat nomor index (i) dan nama ruangannya
         for i, nama in enumerate(DAFTAR_NAMA_RUANG):
             url_ruangan = (
-                f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{i}.json"
+                f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{nama}.json"
             )
 
             # Ambil status dari aksi_relay pakai NAMA ASLI (Biar nyambung sama Fuzzy)
@@ -111,6 +112,8 @@ def eksekusi_instan(mode_baru):
         print("✅ [KILAT] Saklar Website Berhasil Update Pakai Format Nama!")
     except Exception as e:
         print(f"⚠️ Gagal update website: {e}")
+
+    return angka_fuzzy, teks_status, aksi_relay, pesan_tele
 
 
 @bot.message_handler(commands=["status"])
@@ -145,13 +148,22 @@ def estimasi_tagihan(message):
 @bot.message_handler(commands=["cek_ruangan"])
 def cek_ruangan(message):
     print(f"📥 [TELEGRAM] Menjalankan Fuzzy kilat untuk cek ruangan...")
-    _, _, _, relay = eksekusi_instan(mode_sistem)
+    _, _, relay, _ = eksekusi_instan(mode_sistem)
 
-    teks = "🚪 <b>STATUS 6 RUANGAN TERKINI</b>\n\n"
-    for i in range(1, 7):
-        lampu = relay.get(f"ruang{i}_lampu", "OFF")
-        colokan = relay.get(f"ruang{i}_colokan", "OFF")
-        teks += f"🔹 Ruang {i} [Lampu: {lampu}, Colokan: {colokan}]\n"
+    DAFTAR_NAMA_RUANG = [
+        "Kamar_Yu_Gita",  # Index 0
+        "Kamar_Linggar",  # Index 1
+        "Kamar_Yu_Anes",  # Index 2
+        "Ruang_MesinCuci",  # Index 3
+        "Tempat_Jemuran",  # Index 4
+    ]
+
+    teks = "🚪 <b>STATUS RUANGAN TERKINI</b>\n\n"
+    for nama in DAFTAR_NAMA_RUANG:
+        nama_rapi = nama.replace("_", " ")
+        lampu = relay.get(f"{nama}_lampu", "OFF")
+        colokan = relay.get(f"{nama}_colokan", "OFF")
+        teks += f"🔹 {nama_rapi} [Lampu: {lampu}, Colokan: {colokan}]\n"
     bot.reply_to(message, teks, parse_mode="HTML")
 
 
@@ -216,7 +228,7 @@ def kirim_bantuan(message):
 # =======================================================
 # 3. LOGIKA MQTT (KOKI 2 - DAPUR ESP32)
 # =======================================================
-def saat_terhubung(client, userdata, flags, rc):
+def saat_terhubung(client, userdata, flags, rc, properties=None):  # Ditambah properties
     print(f"✅ Berhasil terhubung ke Jembatan MQTT (Kode: {rc})")
     client.subscribe(TOPIC_SENSOR)
     print(f"🎧 Mendengarkan pesan dari ESP32 di topik: {TOPIC_SENSOR}")
@@ -226,11 +238,11 @@ def saat_pesan_diterima(client, userdata, msg):
     try:
         # 1. URUTAN NAMA RUANGAN (SINKRON DENGAN APP.PY & LINGGAR)
         DAFTAR_NAMA_RUANG = [
-            "Kamar_Linggar",  # Index 0
-            "Kamar_Yu_Anes",  # Index 1
-            "Kamar_Yu_Gita",  # Index 2
+            "Kamar_Yu_Gita",    # Index 0
+            "Kamar_Linggar",    # Index 1
+            "Kamar_Yu_Anes",    # Index 2
             "Ruang_MesinCuci",  # Index 3
-            "Tempat_Jemuran",  # Index 4
+            "Tempat_Jemuran",   # Index 4
         ]
 
         # 2. Ambil data dari ESP32 Linggar
@@ -247,7 +259,7 @@ def saat_pesan_diterima(client, userdata, msg):
 
         # 3. Hitung Fuzzy Logic (Otak AEGIS)
         jam_sekarang = datetime.now().hour
-        teks_status, persen_beban, perintah_relay, pesan_tele = tentukan_aksi(
+        angka_status, teks_status, perintah_relay, pesan_tele = tentukan_aksi(
             kuota_asli, jam_sekarang, mode_sistem
         )
 
@@ -264,7 +276,7 @@ def saat_pesan_diterima(client, userdata, msg):
         # 5. UPDATE STATUS RELAY PER RUANGAN (BIAR WEB & ALAT SINKRON)
         for idx, nama in enumerate(DAFTAR_NAMA_RUANG):
             url_ruangan = (
-                f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{idx}.json"
+                f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{nama}.json"
             )
 
             # Cek perintah dari Fuzzy (perintah_relay) menggunakan nama asli
@@ -287,6 +299,8 @@ def saat_pesan_diterima(client, userdata, msg):
                 CHAT_ID, f"⚠️ *PERINGATAN:* {pesan_tele}", parse_mode="Markdown"
             )
 
+        # 8. Notifikasi Telegram (Hanya jika KRITIS)
+        persen_beban = round((p / 900) * 100, 1)
         print(f"✅ Data Terproses: {teks_status} | Beban: {persen_beban}%")
 
     except Exception as e:
@@ -301,7 +315,7 @@ def saat_pesan_diterima(client, userdata, msg):
 def jalankan_mqtt():
     try:
         # Inisialisasi client MQTT dengan Callback API versi 1 (standar paho-mqtt lama/baru)
-        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1)
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         client.on_connect = saat_terhubung
         client.on_message = saat_pesan_diterima
 
@@ -323,4 +337,9 @@ if __name__ == "__main__":
 
     # Koki 1 disuruh kerja di kasir (Main Thread - Telinga Bot)
     print("🤖 Bot Telegram Siap Menerima Perintah!")
-    bot.polling(none_stop=True)
+    while True:
+        try:
+            bot.polling(none_stop=True, timeout=60, long_polling_timeout=60)
+        except Exception as e:
+            print(f"⚠️ Koneksi Telegram terganggu, mencoba menghubungkan kembali... ({e})")
+            time.sleep(5)

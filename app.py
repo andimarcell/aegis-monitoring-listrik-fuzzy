@@ -39,7 +39,7 @@ PORT = 1883
 TOPIC_RELAY = "aegis_energy/kontrol_relay"
 
 TELEGRAM_TOKEN = "8266695014:AAHEhn-oXQNct-L3x2ulkVq8xwFhK5l9OtA"
-CHAT_ID = "-1003885433933"
+CHAT_ID = "1374058846"
 BATAS_DAYA_BAHAYA = 800
 MAX_DAYA_RUMAH = 900
 TARIF_PER_KWH = 1444.70
@@ -664,7 +664,7 @@ if __name__ == "__main__":
     init_db()
 
     # Menjalankan Bot Telegram & Robot Penjaga di thread terpisah
-    threading.Thread(target=jalankan_bot, daemon=True).start()
+    # threading.Thread(target=jalankan_bot, daemon=True).start()
     threading.Thread(target=robot_penjaga, daemon=True).start()
 
     print("🚀 AEGIS SYSTEM ONLINE & SINKRON!")

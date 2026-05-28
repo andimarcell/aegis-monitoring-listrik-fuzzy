@@ -444,7 +444,7 @@
         </div>
       </div>
 
-      <div class="row mb-5">
+      <div class="row mb-4">
         <div class="col-12">
           <div class="card-custom h-100">
             <h5 class="fw-bold mb-4">
@@ -455,6 +455,42 @@
               >Monitoring Penggunaan Daya (Realtime)
             </h5>
             <div style="height: 350px"><canvas id="grafikSaya"></canvas></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANEL RINGKASAN STATUS & BATAS DAYA RUANGAN (REVISI DOSEN) -->
+      <div class="row mb-5">
+        <div class="col-12">
+          <div class="card-custom">
+            <h5 class="fw-bold mb-4">
+              <i
+                class="fa-solid fa-table-list me-2"
+                style="color: var(--aegis-primary);"
+              ></i
+              >Ringkasan Status & Batas Daya Dinamis Ruangan
+            </h5>
+            <div class="table-responsive">
+              <table class="table table-hover align-middle mb-0">
+                <thead>
+                  <tr class="text-custom-muted">
+                    <th>Nama Ruangan</th>
+                    <th>Daya Aktif (Watt)</th>
+                    <th>Batas Daya Aktif (Watt)</th>
+                    <th>Lampu / Colokan</th>
+                    <th>Status Keamanan</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="tabel-ringkasan-dashboard">
+                  <tr>
+                    <td colspan="6" class="text-center small text-custom-muted">
+                      Memuat ringkasan ruangan...
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
@@ -917,7 +953,6 @@
                 <td>
                   <div class="d-flex justify-content-between align-items-center">
                     <span class="badge bg-success">${item.status}</span>
-                    <!-- Tombol Batalkan Transaksi (Kurangi Saldo) -->
                     <button class="btn btn-link text-danger p-0 border-0 ms-2" onclick="hapusRiwayatSatu('${key}')" title="Hapus & Kurangi Saldo">
                       <i class="fa-solid fa-trash-can"></i>
                     </button>
@@ -1044,6 +1079,7 @@
               renderRincianAlat(allDataRuangan);
 
               perbaruiDropdownKalkulator();
+              renderRingkasanDashboard(); // Render ringkasan tabel di dashboard utama secara real-time
             }
           }
         });
@@ -1344,7 +1380,7 @@
           if (containerBadge) {
             if (r.limit_daya > 0 && r.daya > r.limit_daya) {
               containerBadge.className =
-                "badge bg-danger rounded-pill px-3 py-2 shadow-sm text-white fw-bold";
+                "badge bg-danger rounded-pill px-3 py-2 shadow-sm text-white fw-bold animate-pulse";
               containerBadge.innerHTML = `<i class="fa-solid fa-triangle-exclamation me-2 fa-bounce"></i>ABNORMAL (OVERLOAD)`;
             } else if (r.jatah_kuota > 0 && r.kwh_ruangan >= r.jatah_kuota) {
               containerBadge.className =
@@ -1366,6 +1402,7 @@
         });
       }
 
+      // Perbaikan: ganti percentLampu/percentStop dengan nama variabel yang benar (persenLampu/persenStop)
       function renderRincianAlat(dataRuangan) {
         let htmlContent = "";
         const TARIF_KWH = 1444.7;
@@ -1799,6 +1836,63 @@
           .catch((error) => {
             alert("❌ Gagal mengalokasikan kuota: " + error.message);
           });
+      }
+
+      // Fungsi Render Tabel Ringkasan untuk Dashboard Utama (Revisi Dosen)
+      function renderRingkasanDashboard() {
+        const tbody = document.getElementById("tabel-ringkasan-dashboard");
+        if (!tbody) return;
+
+        tbody.innerHTML = "";
+
+        allDataRuangan.forEach((r, index) => {
+          // Menentukan Lencana Status Keamanan Mini
+          let badgeHTML = `<span class="badge bg-success">Normal</span>`;
+          if (r.limit_daya > 0 && r.daya > r.limit_daya) {
+            badgeHTML = `<span class="badge bg-danger animate-pulse">OVERLOAD</span>`;
+          } else if (r.jatah_kuota > 0 && r.kwh_ruangan >= r.jatah_kuota) {
+            badgeHTML = `<span class="badge bg-warning text-dark">OUT OF QUOTA</span>`;
+          }
+
+          // Format Ikon Saklar Aktif
+          const lampuIcon = r.status_lampu
+            ? '<i class="fa-solid fa-lightbulb text-warning me-2" title="Lampu Menyala"></i>'
+            : '<i class="fa-regular fa-lightbulb text-muted me-2" title="Lampu Mati"></i>';
+          const colokanIcon = r.status_stopkontak
+            ? '<i class="fa-solid fa-plug text-success me-2" title="Colokan Aktif"></i>'
+            : '<i class="fa-regular fa-plug text-muted me-2" title="Colokan Mati"></i>';
+
+          tbody.innerHTML += `
+            <tr>
+              <td class="fw-bold text-white">${r.nama}</td>
+              <td class="text-info fw-bold">${Math.round(r.daya)} W</td>
+              <td class="text-warning fw-bold">${Math.round(r.limit_daya)} W</td>
+              <td>
+                <span class="me-3">${lampuIcon} Lampu</span>
+                <span>${colokanIcon} Colokan</span>
+              </td>
+              <td>${badgeHTML}</td>
+              <td>
+                <button class="btn btn-sm btn-outline-info rounded-pill px-3" onclick="pindahKeDetailRuangan(${index})">
+                  <i class="fa-solid fa-sliders me-1"></i>Atur
+                </button>
+              </td>
+            </tr>
+          `;
+        });
+      }
+
+      // Fungsi Pintas Berpindah dari Dashboard Langsung ke Tab Ruangan Terkait
+      function pindahKeDetailRuangan(index) {
+        pindahTab("ruangan");
+
+        // Tunggu transisi navigasi sesaat sebelum men-trigger klik tombol tab
+        setTimeout(() => {
+          const tabBtn = document.getElementById(`v-pills-${index}-tab`);
+          if (tabBtn) {
+            tabBtn.click();
+          }
+        }, 150);
       }
     </script>
 
