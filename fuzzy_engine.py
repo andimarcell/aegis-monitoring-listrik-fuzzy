@@ -2,16 +2,16 @@ import numpy as np
 import skfuzzy as fuzz
 from skfuzzy import control as ctrl
 
-# ==========================================
-# 1. INITIALIZATION (Resolusi Tinggi 0.1)
-# ==========================================
+
+# INITIALIZATION (Resolusi Tinggi 0.1)
+
 kuota = ctrl.Antecedent(np.arange(0, 101, 0.1), 'sisa_kuota')
 waktu = ctrl.Antecedent(np.arange(0, 24.1, 0.1), 'waktu')
 status = ctrl.Consequent(np.arange(0, 101, 0.1), 'status_sistem')
 
-# ==========================================
-# 2. MEMBERSHIP FUNCTIONS
-# ==========================================
+
+# MEMBERSHIP FUNCTIONS
+
 kuota['sangat_menipis'] = fuzz.trapmf(kuota.universe, [0, 0, 10, 20])
 kuota['menipis']        = fuzz.trimf(kuota.universe,  [10, 25, 40])
 kuota['cukup']          = fuzz.trimf(kuota.universe,  [30, 50, 70])
@@ -29,9 +29,9 @@ status['waspada']       = fuzz.trimf(status.universe,  [35, 50, 65])
 status['aman']          = fuzz.trimf(status.universe,  [50, 70, 85])
 status['sangat_aman']   = fuzz.trapmf(status.universe, [75, 90, 100, 100])
 
-# ==========================================
-# 3. RULE BASE (20 Formal Rules)
-# ==========================================
+
+# RULE BASE (20 Formal Rules)
+
 rules = [
     ctrl.Rule(kuota['sangat_banyak'] & waktu['pagi'], status['sangat_aman']),
     ctrl.Rule(kuota['sangat_banyak'] & waktu['siang'], status['sangat_aman']),
@@ -59,9 +59,9 @@ rules = [
     ctrl.Rule(kuota['sangat_menipis'] & waktu['dini_hari'], status['sangat_kritis'])
 ]
 
-# ==========================================
-# 4. ENGINE
-# ==========================================
+
+# ENGINE
+
 sistem_kontrol = ctrl.ControlSystem(rules)
 fuzzy_engine = ctrl.ControlSystemSimulation(sistem_kontrol)
 
@@ -78,9 +78,8 @@ def hitung_status_fuzzy(input_kuota, input_jam):
     # Langsung kembalikan angkanya saja (misal: 18.5)
     return fuzzy_engine.output['status_sistem']
 
-# ==========================================
 # TESTER LOKAL (Hanya jalan jika file ini di-run langsung)
-# ==========================================
+
 if __name__ == '__main__':
     test_kuota = 12.5
     test_jam = 19.0

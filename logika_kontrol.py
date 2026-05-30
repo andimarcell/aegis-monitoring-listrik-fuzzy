@@ -3,7 +3,7 @@ from fuzzy_engine import hitung_status_fuzzy as hitung_fuzzy
 def tentukan_aksi(kuota_sekarang, jam_sekarang, pilihan_mode="optimasi_malam"):
     angka_status = hitung_fuzzy(kuota_sekarang, jam_sekarang)
     
-    # 1. INISIALISASI 5 RUANGAN DENGAN NAMA BARU (Default ON Semua)
+    # INISIALISASI 5 RUANGAN DENGAN NAMA BARU (Default ON Semua)
     daftar_ruangan = ["Kamar_Yu_Gita", "Kamar_Linggar", "Kamar_Yu_Anes", "Ruang_MesinCuci", "Tempat_Jemuran"]
     
     perintah_relay = {}
@@ -14,9 +14,8 @@ def tentukan_aksi(kuota_sekarang, jam_sekarang, pilihan_mode="optimasi_malam"):
     pesan_telegram = ""
     status_teks = "AMAN"
 
-    # ==========================================
     # LOGIKA EKSEKUSI BERDASARKAN TINGKAT BAHAYA & PERSENTASE BEBAN
-    # ==========================================
+
     if angka_status > 65:
         pesan_telegram = "✅ NORMAL: Pemakaian listrik aman. Semua ruangan menyala penuh."
     

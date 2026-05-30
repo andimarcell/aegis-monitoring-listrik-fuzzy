@@ -7,9 +7,9 @@ import time
 from datetime import datetime
 from logika_kontrol import tentukan_aksi
 
-# =======================================================
-# 1. KONFIGURASI SISTEM
-# =======================================================
+
+# KONFIGURASI SISTEM
+
 TOKEN_BOT = "8266695014:AAHEhn-oXQNct-L3x2ulkVq8xwFhK5l9OtA"
 CHAT_ID = "1374058846"
 bot = telebot.TeleBot(TOKEN_BOT)
@@ -30,10 +30,7 @@ data_terakhir = {
 
 mode_sistem = "optimasi_malam"  # Mode bawaan saat pertama kali nyala
 
-# =======================================================
-# 2. LOGIKA TELEGRAM (KOKI 1 - MANDIRI & FLEKSIBEL)
-# =======================================================
-
+# LOGIKA TELEGRAM (KOKI 1 - MANDIRI & FLEKSIBEL)
 
 # Fungsi Pembantu 1: Narik data langsung dari Website/Firebase
 def ambil_data_website():
@@ -64,7 +61,7 @@ def eksekusi_instan(mode_baru):
         kuota, waktu, mode_sistem
     )
 
-    # 1. TEMBAK KE HARDWARE (VIA MQTT)
+    # TEMBAK KE HARDWARE (VIA MQTT)
     # Tetap kirim ON/OFF untuk ESP32 karena hardware biasanya baca teks
     paket_instan = {
         "nilai_fuzzy": round(angka_fuzzy, 2),
@@ -80,7 +77,7 @@ def eksekusi_instan(mode_baru):
     except:
         pass
 
-    # 2. TEMBAK KE WEBSITE (VIA FIREBASE) - VERSI NAMA KE NOMOR
+    # TEMBAK KE WEBSITE (VIA FIREBASE) - VERSI NAMA KE NOMOR
     try:
         # Daftar nama ruangan urut sesuai dengan index Firebase (0 sampai 4)
         DAFTAR_NAMA_RUANG = [
@@ -224,10 +221,8 @@ def kirim_bantuan(message):
     )
     bot.reply_to(message, teks, parse_mode="HTML")
 
+# LOGIKA MQTT (KOKI 2 - DAPUR ESP32)
 
-# =======================================================
-# 3. LOGIKA MQTT (KOKI 2 - DAPUR ESP32)
-# =======================================================
 def saat_terhubung(client, userdata, flags, rc, properties=None):  # Ditambah properties
     print(f"✅ Berhasil terhubung ke Jembatan MQTT (Kode: {rc})")
     client.subscribe(TOPIC_SENSOR)
@@ -236,7 +231,7 @@ def saat_terhubung(client, userdata, flags, rc, properties=None):  # Ditambah pr
 
 def saat_pesan_diterima(client, userdata, msg):
     try:
-        # 1. URUTAN NAMA RUANGAN (SINKRON DENGAN APP.PY & LINGGAR)
+        # URUTAN NAMA RUANGAN (SINKRON DENGAN APP.PY & LINGGAR)
         DAFTAR_NAMA_RUANG = [
             "Kamar_Yu_Gita",    # Index 0
             "Kamar_Linggar",    # Index 1
@@ -245,7 +240,7 @@ def saat_pesan_diterima(client, userdata, msg):
             "Tempat_Jemuran",   # Index 4
         ]
 
-        # 2. Ambil data dari ESP32 Linggar
+        # Ambil data dari ESP32 Linggar
         payload = json.loads(msg.payload.decode())
         v = payload.get("tegangan", 220)
         i = payload.get("arus", 0)
@@ -257,13 +252,13 @@ def saat_pesan_diterima(client, userdata, msg):
         res_total = requests.get(url_total).json()
         kuota_asli = float(res_total.get("sisa_kuota", 0)) if res_total else 100.0
 
-        # 3. Hitung Fuzzy Logic (Otak AEGIS)
+        # Hitung Fuzzy Logic (Otak AEGIS)
         jam_sekarang = datetime.now().hour
         angka_status, teks_status, perintah_relay, pesan_tele = tentukan_aksi(
             kuota_asli, jam_sekarang, mode_sistem
         )
 
-        # 4. UPDATE TOTAL RUMAH (PATH SESUAI REQUEST LINGGAR)
+        # UPDATE TOTAL RUMAH (PATH SESUAI REQUEST LINGGAR)
         # Kita hanya update status fuzzy & beban, biarkan V, I, P diupdate ESP32
         requests.patch(
             url_total,
@@ -273,7 +268,7 @@ def saat_pesan_diterima(client, userdata, msg):
             },
         )
 
-        # 5. UPDATE STATUS RELAY PER RUANGAN (BIAR WEB & ALAT SINKRON)
+        # UPDATE STATUS RELAY PER RUANGAN (BIAR WEB & ALAT SINKRON)
         for idx, nama in enumerate(DAFTAR_NAMA_RUANG):
             url_ruangan = (
                 f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{nama}.json"
@@ -290,16 +285,16 @@ def saat_pesan_diterima(client, userdata, msg):
             }
             requests.patch(url_ruangan, json=status_update)
 
-        # 6. Kirim Perintah Balik ke ESP32 via MQTT (Opsional)
+        # Kirim Perintah Balik ke ESP32 via MQTT (Opsional)
         client.publish(TOPIC_RELAY, json.dumps(perintah_relay))
 
-        # 7. Notifikasi Telegram (Hanya jika KRITIS)
+        # Notifikasi Telegram (Hanya jika KRITIS)
         if teks_status in ["KRITIS", "SANGAT KRITIS"]:
             bot.send_message(
                 CHAT_ID, f"⚠️ *PERINGATAN:* {pesan_tele}", parse_mode="Markdown"
             )
 
-        # 8. Notifikasi Telegram (Hanya jika KRITIS)
+        # Notifikasi Telegram (Hanya jika KRITIS)
         persen_beban = round((p / 900) * 100, 1)
         print(f"✅ Data Terproses: {teks_status} | Beban: {persen_beban}%")
 
@@ -307,9 +302,9 @@ def saat_pesan_diterima(client, userdata, msg):
         print(f"❌ Gagal memproses pesan MQTT: {e}")
 
 
-# =======================================================
-# 4. MESIN UTAMA (MENJALANKAN KEDUA KOKI BERSAMAAN)
-# =======================================================
+
+# MESIN UTAMA (MENJALANKAN KEDUA KOKI BERSAMAAN)
+
 
 
 def jalankan_mqtt():

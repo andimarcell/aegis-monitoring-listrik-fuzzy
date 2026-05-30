@@ -427,6 +427,31 @@
             <h2 class="fw-bold text-warning mb-0" id="val-kuota">0%</h2>
           </div>
         </div>
+
+        <div class="col-md-6">
+          <div
+            class="card-custom d-flex justify-content-between align-items-center"
+            style="border-left: 4px solid var(--aegis-primary) !important"
+          >
+            <div>
+              <h6 class="text-custom-muted fw-bold mb-0">
+                AEGIS SIKLUS GUARD (10 HARIAN)
+              </h6>
+              <small id="text-babak-hari" style="color: var(--aegis-primary)"
+                >Memuat Hari Siklus...</small
+              >
+              <div class="small text-custom-muted mt-1">
+                Jatah Harian: <strong class="text-success">5.00 kWh</strong> |
+                Sisa Hari:
+                <strong id="val-sisa-hari" class="text-warning">0 Hari</strong>
+              </div>
+            </div>
+            <span class="badge bg-primary px-3 py-2 fw-bold" id="val-nama-babak"
+              >BABAK...</span
+            >
+          </div>
+        </div>
+
         <div class="col-md-6">
           <div
             class="card-custom d-flex justify-content-between align-items-center"
@@ -466,7 +491,7 @@
             <h5 class="fw-bold mb-4">
               <i
                 class="fa-solid fa-table-list me-2"
-                style="color: var(--aegis-primary);"
+                style="color: var(--aegis-primary)"
               ></i
               >Ringkasan Status & Batas Daya Dinamis Ruangan
             </h5>
@@ -1109,9 +1134,9 @@
           const isLampuChecked = r.status_lampu ? "checked" : "";
           const isStopKontakChecked = r.status_stopkontak ? "checked" : "";
 
-          // ==========================================
-          // 1. SISIPKAN LOGIKA LENCANA DINAMIS DI SINI:
-          // ==========================================
+          
+          // SISIPKAN LOGIKA LENCANA DINAMIS DI SINI:
+       
           let statusBadgeHTML = `<span class="badge bg-success rounded-pill px-3 py-2 shadow-sm" id="status-badge-${index}"><i class="fa-solid fa-check me-2"></i>Sistem Normal</span>`;
 
           if (r.limit_daya > 0 && r.daya > r.limit_daya) {
@@ -1135,9 +1160,9 @@
                                     <h3 class="fw-bold m-0" style="color: var(--aegis-primary);"><i class="fa-solid fa-cube me-3"></i>${r.nama}</h3>
                                     <button class="btn btn-sm btn-outline-danger ms-3 rounded-pill" onclick="hapusRuangan(${index}, '${r.key}')" title="Hapus Ruang"><i class="fa-solid fa-trash"></i></button>
                                 </div>
-                                <!-- ========================================== -->
-                                <!-- 2. GANTI LENCANA STATIS DENGAN VARIABEL INI: -->
-                                <!-- ========================================== -->
+                       
+                                <!-- GANTI LENCANA STATIS DENGAN VARIABEL INI: -->
+                              
                                 ${statusBadgeHTML}
                             </div>
                             
@@ -1747,7 +1772,7 @@
 
         const dbInstance = database || firebase.database();
 
-        // 1. Ambil detail data transaksi yang ingin dihapus terlebih dahulu
+        // Ambil detail data transaksi yang ingin dihapus terlebih dahulu
         dbInstance
           .ref(`riwayat_token/${key}`)
           .once("value")
@@ -1757,7 +1782,7 @@
 
             const jumlahRefund = parseFloat(transaksi.jumlah || 0.0);
 
-            // 2. Baca saldo aktif saat ini di Firebase
+            // Baca saldo aktif saat ini di Firebase
             return dbInstance
               .ref("total_rumah/sisa_kwh_aktif")
               .once("value")
@@ -1766,13 +1791,13 @@
                 // Hitung saldo baru (tidak boleh minus di bawah 0)
                 const saldoBaru = Math.max(0.0, saldoLama - jumlahRefund);
 
-                // 3. Update saldo aktif baru ke Firebase
+                // Update saldo aktif baru ke Firebase
                 return dbInstance
                   .ref("total_rumah")
                   .update({ sisa_kwh_aktif: saldoBaru });
               })
               .then(() => {
-                // 4. Hapus data transaksi dari riwayat_token
+                // Hapus data transaksi dari riwayat_token
                 return dbInstance.ref(`riwayat_token/${key}`).remove();
               });
           })
@@ -1894,6 +1919,41 @@
           }
         }, 150);
       }
+
+      function updateSiklusBabakVisual() {
+        const tglHariIni = new Date().getDate(); // Membaca tanggal sistem hari ini (1 s/d 31)
+        let babakTeks = "BABAK 1";
+        let rentangHari = "Hari ke-1 s/d 10";
+        let sisaHari = 10 - tglHariIni;
+
+        if (tglHariIni >= 1 && tglHariIni <= 10) {
+          babakTeks = "BABAK 1";
+          rentangHari = `Hari ke-${tglHariIni} dari Siklus Babak 1`;
+          sisaHari = 10 - tglHariIni;
+        } else if (tglHariIni >= 11 && tglHariIni <= 20) {
+          babakTeks = "BABAK 2";
+          rentangHari = `Hari ke-${tglHariIni - 10} dari Siklus Babak 2`;
+          sisaHari = 20 - tglHariIni;
+        } else {
+          babakTeks = "BABAK 3";
+          rentangHari = `Hari ke-${tglHariIni - 20} dari Siklus Babak 3`;
+          sisaHari = 30 - tglHariIni;
+          if (sisaHari < 0) sisaHari = 0; // Mengatasi tanggal 31
+        }
+
+        const elNamaBabak = document.getElementById("val-nama-babak");
+        const elBabakHari = document.getElementById("text-babak-hari");
+        const elSisaHari = document.getElementById("val-sisa-hari");
+
+        if (elNamaBabak) elNamaBabak.innerText = babakTeks;
+        if (elBabakHari) elBabakHari.innerText = rentangHari;
+        if (elSisaHari) elSisaHari.innerText = `${sisaHari} Hari Lagi`;
+      }
+
+      // Panggil fungsi ini agar langsung aktif saat halaman web dimuat
+      window.addEventListener("DOMContentLoaded", () => {
+        updateSiklusBabakVisual();
+      });
     </script>
 
     <div
