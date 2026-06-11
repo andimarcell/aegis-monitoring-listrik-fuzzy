@@ -30,7 +30,6 @@ import paho.mqtt.client as mqtt
 import requests
 import telebot
 
-# Mengimpor modul kontrol logika fuzzy
 from logika_kontrol import tentukan_aksi
 
 # --- KONFIGURASI AEGIS ---
@@ -40,21 +39,24 @@ TOPIC_RELAY = "aegis_energy/kontrol_relay"
 
 TELEGRAM_TOKEN = "8266695014:AAHEhn-oXQNct-L3x2ulkVq8xwFhK5l9OtA"
 CHAT_ID = "1374058846"
+bot_telinga = telebot.TeleBot(TELEGRAM_TOKEN) # Pindah ke atas agar aman
+
 BATAS_DAYA_BAHAYA = 800
 MAX_DAYA_RUMAH = 900
 TARIF_PER_KWH = 1444.70
 
 # --- VARIABEL MEMORI (THRESHOLD) ---
-level_peringatan_terkirim = 0  # 0=Aman, 1=0.03, 2=0.035, 3=0.04, 4=0.045, 5=0.05
+level_peringatan_terkirim = 0
 user_sudah_merespon = False
 status_notif_terakhir = "AMAN"
+hari_terakhir_reset = datetime.now().day # Melacak hari untuk reset tengah malam
 
 DAFTAR_NAMA_RUANG = [
-    "Kamar_Yu_Gita",  # Index 0
-    "Kamar_Linggar",  # Index 1
-    "Kamar_Yu_Anes",  # Index 2
-    "Ruang_MesinCuci",  # Index 3
-    "Tempat_Jemuran",  # Index 4
+    "Kamar_Yu_Gita",
+    "Kamar_Linggar",
+    "Kamar_Yu_Anes",
+    "Ruang_MesinCuci",
+    "Tempat_Jemuran",
 ]
 
 app = Flask(__name__)
@@ -67,7 +69,6 @@ login_manager = LoginManager()
 login_manager.init_app(app)
 login_manager.login_view = "login"
 
-# Inisialisasi awal variabel data_realtime
 data_realtime = {}
 
 
@@ -91,10 +92,15 @@ def eksekusi_instan_ke_firebase(mode_baru):
         kuota = data_web.get("sisa_kuota", 0) if data_web else 0
         waktu = datetime.now().hour
 
-        # Jalankan Logika Fuzzy
-        angka_fuzzy, teks_status, aksi_relay, _ = tentukan_aksi(kuota, waktu, mode_baru)
+        # Tarik akumulator pemakaian hari ini dari Firebase
+        pemakaian_hari_ini = float(data_web.get("pemakaian_hari_ini", 0.0)) if data_web else 0.0
 
-        # Mengirim data ke hardware via MQTT
+        # Ambil nilai sisa_kwh_aktif
+        sisa_kwh_aktif = float(data_web.get("sisa_kwh_aktif", 0.0)) if data_web else 0.0
+
+        # Jalankan Logika Fuzzy + Budgeting
+        angka_fuzzy, teks_status, aksi_relay, _ = tentukan_aksi(sisa_kwh_aktif, waktu, mode_baru, pemakaian_hari_ini)
+
         paket_mqtt = {
             "nilai_fuzzy": round(angka_fuzzy, 2),
             "status_teks": teks_status,
@@ -102,7 +108,7 @@ def eksekusi_instan_ke_firebase(mode_baru):
             "mode_sistem": mode_baru,
         }
         try:
-            client_mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1)
+            client_mqtt = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
             client_mqtt.connect(BROKER, PORT, 60)
             client_mqtt.publish(TOPIC_RELAY, json.dumps(paket_mqtt))
             client_mqtt.disconnect()
@@ -110,7 +116,6 @@ def eksekusi_instan_ke_firebase(mode_baru):
         except Exception as e_mqtt:
             print(f"⚠️ Gagal kirim MQTT: {e_mqtt}")
 
-        # Update data ruangan secara kolektif di Firebase (Harmonisasi Jalur Teks)
         for i, nama in enumerate(DAFTAR_NAMA_RUANG):
             url_ruangan = (
                 f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{nama}.json"
@@ -134,45 +139,61 @@ def eksekusi_instan_ke_firebase(mode_baru):
 
 def update_sisa_kuota_dan_fuzzy():
     global data_realtime, MODE_SISTEM_GLOBAL, status_notif_terakhir
-    global level_peringatan_terkirim, user_sudah_merespon
+    global level_peringatan_terkirim, user_sudah_merespon, hari_terakhir_reset
 
     try:
         url_total = "https://aegis2429-default-rtdb.firebaseio.com/total_rumah.json"
         url_pengaturan = "https://aegis2429-default-rtdb.firebaseio.com/pengaturan.json"
-        
+
         res_total = requests.get(url_total).json() or {}
         res_pengaturan = requests.get(url_pengaturan).json() or {}
 
-        # Membaca token baru yang diinput di Web & sisa kWh aktif saat ini
+        # SINKRONISASI: Baca mode aktif dari Firebase agar sinkron dengan perintah Telegram
+        MODE_SISTEM_GLOBAL = res_total.get("mode_sistem", "optimasi_malam")
+
         token_dibeli = float(res_pengaturan.get("token_dibeli", 0.0))
         sisa_kwh_aktif = float(res_total.get("sisa_kwh_aktif", 0.0))
+        pemakaian_hari_ini = float(res_total.get("pemakaian_hari_ini", 0.0))
 
-        # PROSES TOP-UP VOUCHER TOKEN BARU
+        # =========================================================================
+        # REVISI DOSEN: LOGIKA RESET AKUMULATOR HARIAN SETIAP JAM 00:00 (TENGAH MALAM)
+        # =========================================================================
+        hari_sekarang = datetime.now().day
+        if hari_sekarang != hari_terakhir_reset:
+            pemakaian_hari_ini = 0.0
+            requests.patch(url_total, json={"pemakaian_hari_ini": 0.0})
+            hari_terakhir_reset = hari_sekarang
+            print("🕛 [MIDNIGHT RESET] Akumulator pemakaian hari ini berhasil di-reset ke 0.0 kWh!")
+
         if token_dibeli > 0.0:
             sisa_kwh_aktif += token_dibeli
             requests.patch(url_total, json={"sisa_kwh_aktif": sisa_kwh_aktif})
             requests.patch(url_pengaturan, json={"token_dibeli": 0.0})
             print(f"🔌 [VOUCHER] Berhasil menambahkan {token_dibeli} kWh ke meteran!")
 
-        # HITUNG DEKREMEN SALDO AKTIF BERDASARKAN BEBAN KONSUMSI DAYA AKTIF (tiap 5 detik)
         daya_skrg = float(res_total.get("daya", 0.0))
-        
+
         if sisa_kwh_aktif > 0.0 and daya_skrg > 0.0:
-            # Rumus konversi kWh dari Watt selama interval 5 detik
             pengurangan_kwh = (daya_skrg * 5.0) / 3600000.0
             sisa_kwh_aktif = max(0.0, sisa_kwh_aktif - pengurangan_kwh)
-            requests.patch(url_total, json={"sisa_kwh_aktif": sisa_kwh_aktif})
+            
+            # Tambahkan konsumsi 5 detik ke akumulator harian
+            pemakaian_hari_ini = max(0.0, pemakaian_hari_ini + pengurangan_kwh)
+            
+            requests.patch(url_total, json={
+                "sisa_kwh_aktif": sisa_kwh_aktif,
+                "pemakaian_hari_ini": pemakaian_hari_ini
+            })
 
-        # MENGHITUNG PERSENTASE SISA KUOTA (0% s/d 100%)
         KAPASITAS_METERAN_MAKS = 100.0
         sisa_kuota = min(100.0, (sisa_kwh_aktif / KAPASITAS_METERAN_MAKS) * 100.0)
 
-        # Patch persentase sisa_kuota ke Firebase
+        # DEBUG: Cetak status aktif di terminal Flask
+        print(f"📊 [DEBUG FLASK] Mode Terbaca dari Firebase: '{MODE_SISTEM_GLOBAL}' | Kuota: {round(sisa_kuota, 2)}% | Hari Ini: {round(pemakaian_hari_ini, 4)} kWh")
+
         requests.patch(url_total, json={"sisa_kuota": round(sisa_kuota, 2)})
 
-        # --- LOGIKA PENJADWALAN BATAS DAYA DINAMIS (REVISI DOSEN) ---
         jam_skrg = datetime.now().hour
-        # Tentukan blok waktu aktif saat ini
         if 6 <= jam_skrg < 18:
             blok_aktif = "siang"
         elif 18 <= jam_skrg < 24:
@@ -186,7 +207,6 @@ def update_sisa_kuota_dan_fuzzy():
         st_fuzzy = "AMAN"
         p_relay = {}
 
-        # FASE KRITIS (sisa_kuota <= 10%)
         if sisa_kuota <= 10.0:
             st_fuzzy = "KRITIS"
             if level_peringatan_terkirim < 6:
@@ -200,12 +220,11 @@ def update_sisa_kuota_dan_fuzzy():
                 level_peringatan_terkirim = 6
                 status_notif_terakhir = "KRITIS"
             else:
-                _, _, p_relay, _ = tentukan_aksi(sisa_kuota, jam_skrg, MODE_SISTEM_GLOBAL)
+                _, _, p_relay, _ = tentukan_aksi(sisa_kwh_aktif, jam_skrg, MODE_SISTEM_GLOBAL, pemakaian_hari_ini)
 
-        # FASE PERINGATAN (11% s/d 30%)
         elif 11.0 <= sisa_kuota <= 30.0:
             st_fuzzy = "PERINGATAN"
-            _, _, p_relay, _ = tentukan_aksi(sisa_kuota, jam_skrg, MODE_SISTEM_GLOBAL)
+            _, _, p_relay, _ = tentukan_aksi(sisa_kwh_aktif, jam_skrg, MODE_SISTEM_GLOBAL, pemakaian_hari_ini)
 
             if sisa_kuota <= 15.0 and level_peringatan_terkirim < 4:
                 msg_telegram = f"⚠️ <b>PERINGATAN (LAST)</b> ⚠️\nSisa Kuota menipis ke <b>{round(sisa_kuota, 2)}%</b> ({round(sisa_kwh_aktif, 3)} kWh).\nListrik akan diputus paksa sebentar lagi di bawah 10%!"
@@ -217,7 +236,6 @@ def update_sisa_kuota_dan_fuzzy():
                 level_peringatan_terkirim = 2
                 status_notif_terakhir = "PERINGATAN_1"
 
-        # FASE AMAN (> 30%)
         else:
             level_peringatan_terkirim = 0
             user_sudah_merespon = False
@@ -230,16 +248,20 @@ def update_sisa_kuota_dan_fuzzy():
                     MODE_SISTEM_GLOBAL = "optimasi_malam"
 
                 eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
-                bot_telinga.send_message(
-                    CHAT_ID,
-                    "✅ <b>SISTEM PULIH!</b>\nSisa kuota kembali aman. Fuzzy telah memulihkan listrik ke mode normal.",
-                    parse_mode="HTML",
-                )
 
-            _, st_fuzzy_asli, p_relay, _ = tentukan_aksi(sisa_kuota, jam_skrg, MODE_SISTEM_GLOBAL)
+                # PERBAIKAN: Bungkus dengan try-except agar tidak menghentikan perulangan latar belakang
+                try:
+                    bot_telinga.send_message(
+                        CHAT_ID,
+                        "✅ <b>SISTEM PULIH!</b>\nSisa kuota kembali aman. Fuzzy telah memulihkan listrik ke mode normal.",
+                        parse_mode="HTML",
+                    )
+                except Exception as e_pulih:
+                    print(f"⚠️ Gagal kirim Telegram Pulih: {e_pulih}")
+
+            _, st_fuzzy_asli, p_relay, _ = tentukan_aksi(sisa_kwh_aktif, jam_skrg, MODE_SISTEM_GLOBAL, pemakaian_hari_ini)
             st_fuzzy = st_fuzzy_asli if st_fuzzy_asli != "" else "AMAN"
 
-        # Sinkronisasi ke Website & Firebase
         data_realtime["status_fuzzy"] = st_fuzzy
         data_realtime["sisa_kuota"] = round(sisa_kuota, 2)
         data_realtime["daya"] = daya_skrg
@@ -248,34 +270,40 @@ def update_sisa_kuota_dan_fuzzy():
 
         requests.patch(url_total, json={"status_fuzzy": st_fuzzy})
 
-        # SINKRONISASI JADWAL LIMIT DAYA DAN RELAY RUANGAN
-        try:
-            url_ruangan_all = "https://aegis2429-default-rtdb.firebaseio.com/ruangan.json"
-            res_ruangan = requests.get(url_ruangan_all).json() or {}
+        url_ruangan_all = "https://aegis2429-default-rtdb.firebaseio.com/ruangan.json"
+        res_ruangan = requests.get(url_ruangan_all).json() or {}
 
-            for nama in DAFTAR_NAMA_RUANG:
-                url_ruangan = f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{nama}.json"
-                ruang_data = res_ruangan.get(nama, {})
-                
-                # Ambil jadwal limit dari Firebase, default ke 0 jika kosong
-                jadwal = ruang_data.get("jadwal_limit", {"siang": 0, "malam": 0, "tidur": 0})
-                limit_daya_aktif = float(jadwal.get(blok_aktif, 0.0))
+        for nama in DAFTAR_NAMA_RUANG:
+            url_ruangan = (
+                f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{nama}.json"
+            )
+            ruang_data = res_ruangan.get(nama, {})
 
+            jadwal = ruang_data.get(
+                "jadwal_limit", {"siang": 0, "malam": 0, "tidur": 0}
+            )
+            limit_daya_aktif = float(jadwal.get(blok_aktif, 0.0))
+
+            # MANUAL MODE (diemin_aja): Jangan timpa status saklar, cukup update limit_daya!
+            if MODE_SISTEM_GLOBAL == "diemin_aja":
+                data_update = {
+                    "limit_daya": limit_daya_aktif,
+                }
+            else:
                 data_update = {
                     "status_lampu": True if p_relay.get(f"{nama}_lampu") == "ON" else False,
-                    "status_stopkontak": True if p_relay.get(f"{nama}_colokan") == "ON" else False,
-                    "limit_daya": limit_daya_aktif # Otomatis mengubah limit aktif ruangan sesuai jam berjalan!
+                    "status_stopkontak": (
+                        True if p_relay.get(f"{nama}_colokan") == "ON" else False
+                    ),
+                    "limit_daya": limit_daya_aktif,
                 }
-                requests.patch(url_ruangan, json=data_update)
+            requests.patch(url_ruangan, json=data_update)
 
-            if msg_telegram != "":
-                try:
-                    bot_telinga.send_message(CHAT_ID, msg_telegram, parse_mode="HTML")
-                except Exception as e_tele:
-                    print(f"⚠️ Gagal kirim Telegram: {e_tele}")
-
-        except Exception as e_relay_error:
-            print(f"❌ Gagal update status relay ke Firebase: {e_relay_error}")
+        if msg_telegram != "":
+            try:
+                bot_telinga.send_message(CHAT_ID, msg_telegram, parse_mode="HTML")
+            except Exception as e_tele:
+                print(f"⚠️ Gagal kirim Telegram: {e_tele}")
 
     except Exception as e:
         print(f"❌ [AEGIS] Error di update_sisa_kuota_dan_fuzzy: {e}")
@@ -368,7 +396,7 @@ def get_data():
 @login_required
 def ubah_saklar():
     data = request.get_json()
-    ruangan_key = data["ruangan_id"]  # Menggunakan string key ruangan dari website
+    ruangan_key = data["ruangan_id"]
     jenis = data.get("jenis_perangkat", "status_lampu")
     status_baru = bool(data["status"])
 
@@ -423,7 +451,7 @@ def tambah_ruang():
 
 @app.route("/hapus_ruang", methods=["POST"])
 @login_required
-def hapus_ruang():
+def html_hapus_ruang():
     data = request.json
     ruangan_key = data.get("ruangan_id")
 
@@ -540,10 +568,6 @@ def unduh_laporan():
 
 @app.route("/generate_dummy", methods=["GET"])
 def generate_dummy():
-    """
-    Rute sekali klik untuk menyuntikkan 8 data riwayat pemakaian realistis ke Firebase
-    agar grafik harian di website langsung berbentuk kurva yang sangat rapi.
-    """
     url_riwayat = "https://aegis2429-default-rtdb.firebaseio.com/riwayat_pemakaian.json"
     data_dummy = [
         {"daya": 120, "waktu": "08:15:00"},
@@ -556,9 +580,7 @@ def generate_dummy():
         {"daya": 85, "waktu": "22:15:00"},
     ]
     try:
-        # Hapus data riwayat lama agar tidak menumpuk salah skala
         requests.delete(url_riwayat)
-
         for d in data_dummy:
             requests.post(url_riwayat, json=d)
         return (
@@ -567,80 +589,6 @@ def generate_dummy():
         )
     except Exception as e:
         return f"Gagal menyuntikkan data: {str(e)}", 500
-
-
-# --- BOT TELEGRAM CONTROLLERS ---
-MODE_SISTEM_GLOBAL = "optimasi_malam"
-bot_telinga = telebot.TeleBot(TELEGRAM_TOKEN)
-
-
-@bot_telinga.message_handler(commands=["status"])
-def handle_status(message):
-    global MODE_SISTEM_GLOBAL
-    nama_mode = MODE_SISTEM_GLOBAL.replace("_", " ").title()
-    teks = (
-        f"🛡️ <b>AEGIS STATUS ONLINE</b>\n"
-        f"━━━━━━━━━━━━━━━\n"
-        f"✅ Firebase Sinkron!\n"
-        f"⚙️ Mode: {nama_mode}\n"
-        f"📊 Data telah diperbarui otomatis."
-    )
-    bot_telinga.reply_to(message, teks, parse_mode="HTML")
-
-
-@bot_telinga.message_handler(commands=["cek_token"])
-def handle_token(message):
-    global data_realtime
-    sisa = data_realtime.get("sisa_kuota", 0)
-    bot_telinga.reply_to(
-        message, f"🔋 <b>SISA TOKEN:</b> {round(sisa, 2)}%", parse_mode="HTML"
-    )
-
-
-@bot_telinga.message_handler(commands=["nyalakan_semua"])
-def handle_on(message):
-    global MODE_SISTEM_GLOBAL, user_sudah_merespon
-    user_sudah_merespon = True
-    MODE_SISTEM_GLOBAL = "semua_nyala"
-    eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
-    bot_telinga.reply_to(
-        message,
-        "💡 <b>SISTEM NYALA:</b> Semua saklar ON dan Dashboard diupdate.",
-        parse_mode="HTML",
-    )
-
-
-@bot_telinga.message_handler(commands=["padamkan_semua"])
-def handle_off(message):
-    global MODE_SISTEM_GLOBAL, user_sudah_merespon
-    user_sudah_merespon = True
-    MODE_SISTEM_GLOBAL = "matiin_paksa"
-    eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
-    bot_telinga.reply_to(
-        message,
-        "🌑 <b>SISTEM PADAM:</b> Semua saklar OFF dan Dashboard diupdate.",
-        parse_mode="HTML",
-    )
-
-
-@bot_telinga.message_handler(commands=["mode_siang"])
-def handle_siang(message):
-    global MODE_SISTEM_GLOBAL, user_sudah_merespon
-    user_sudah_merespon = True
-    MODE_SISTEM_GLOBAL = "optimasi_siang"
-    eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
-    bot_telinga.reply_to(message, "☀️ <b>MODE SIANG Aktif!</b>", parse_mode="HTML")
-
-
-@bot_telinga.message_handler(commands=["help"])
-def handle_help(message):
-    teks = "/status - Cek status\n/cek_token - Cek sisa kuota\n/nyalakan_semua - ON\n/padamkan_semua - OFF\n/mode_siang - Siang\n/mode_malam - Malam"
-    bot_telinga.reply_to(message, teks)
-
-
-def jalankan_bot():
-    print("🤖 Bot Telegram AEGIS standby...")
-    bot_telinga.polling(none_stop=True, timeout=5)
 
 
 def init_db():
@@ -652,19 +600,8 @@ def init_db():
             db.session.commit()
 
 
-# --- INITIALIZATION RUN ---
-# Cek database real-time saat startup pertama kali
-try:
-    url_total_init = "https://aegis2429-default-rtdb.firebaseio.com/total_rumah.json"
-    data_realtime = requests.get(url_total_init).json() or {}
-except Exception as e_init:
-    print(f"Warning: Gagal inisialisasi awal Firebase: {e_init}")
-
 if __name__ == "__main__":
     init_db()
-
-    # Menjalankan Bot Telegram & Robot Penjaga di thread terpisah
-    # threading.Thread(target=jalankan_bot, daemon=True).start()
     threading.Thread(target=robot_penjaga, daemon=True).start()
 
     print("🚀 AEGIS SYSTEM ONLINE & SINKRON!")
