@@ -5,6 +5,7 @@ import threading
 import requests
 import time
 from datetime import datetime
+from app import TARIF_PER_KWH
 from logika_kontrol import tentukan_aksi
 
 
@@ -338,3 +339,22 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"⚠️ Koneksi Telegram terganggu, mencoba menghubungkan kembali... ({e})")
             time.sleep(5)
+
+@bot.message_handler(commands=["pemakaian"])
+def handle_pemakaian(message):
+    print(f"📥 [TELEGRAM] Membaca Firebase untuk pemakaian harian...")
+    # Ambil data pemakaian hari ini dari Firebase
+    url_total = "https://aegis2429-default-rtdb.firebaseio.com/total_rumah.json"
+    try:
+        res = requests.get(url_total).json() or {}
+        spent_today = float(res.get("pemakaian_hari_ini", 0.0))
+        cost_today = spent_today * TARIF_PER_KWH
+        teks = (
+            f"📊 <b>KONSUMSI LISTRIK HARI INI</b>\n\n"
+            f"🔌 Terpakai: <b>{spent_today:.4f} kWh</b>\n"
+            f"💸 Estimasi Biaya: <b>Rp {cost_today:,.2f}</b>\n"
+            f"🔋 Sisa Saldo: {round(res.get('sisa_kuota', 0), 2)}%"
+        )
+        bot.reply_to(message, teks, parse_mode="HTML")
+    except Exception as e:
+        bot.reply_to(message, f"⚠️ Gagal menarik data pemakaian: {e}")
