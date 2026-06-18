@@ -1,0 +1,18 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Environment lokal (jaku ada)
+.venv/
+venv/
+env/
+ENV/
+
+# Database lokal SQLite (agar tidak konflik di Render)
+instance/
+users.db
+
+# File konfigurasi VS Code
+.vscode/

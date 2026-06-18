@@ -392,6 +392,21 @@ def get_data():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/ubah_mode", methods=["POST"])
+@login_required
+def ubah_mode():
+    data = request.get_json()
+    mode_baru = data.get("mode")
+    try:
+        requests.patch(
+            "https://aegis2429-default-rtdb.firebaseio.com/total_rumah.json",
+            json={"mode_sistem": mode_baru},
+        )
+        return jsonify({"pesan": f"Mode berhasil diubah ke {mode_baru}!"})
+    except Exception as e:
+        print(f"❌ Gagal ubah mode via Web: {e}")
+        return jsonify({"pesan": "Gagal mengirim ke Firebase"}), 500
+
 @app.route("/ubah_saklar", methods=["POST"])
 @login_required
 def ubah_saklar():

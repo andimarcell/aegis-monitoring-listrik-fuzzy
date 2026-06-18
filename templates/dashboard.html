@@ -460,9 +460,19 @@
               <h6 class="text-custom-muted fw-bold mb-0">
                 KEPUTUSAN AI (FUZZY)
               </h6>
-              <small style="color: var(--aegis-primary)"
-                >Sistem Deteksi Cerdas</small
-              >
+              <small style="color: var(--aegis-primary)">Sistem Deteksi Cerdas</small>
+              
+              <!-- === DROPDOWN PEMILIH MODE SINKRON === -->
+              <div class="mt-2">
+                <select id="pilih-mode-sistem" class="form-select form-select-sm form-control-custom" style="width: 180px;" onchange="kirimModeDariWeb(this.value)">
+                  <option value="optimasi_malam">🌙 Optimasi Malam</option>
+                  <option value="optimasi_siang">☀️ Optimasi Siang</option>
+                  <option value="open_loop">⚡ Nyalakan Semua</option>
+                  <option value="matiin_paksa">🌑 Padamkan Semua</option>
+                  <option value="diemin_aja">⚠️ Manual (Diemin Aja)</option>
+                </select>
+              </div>
+              <!-- ===================================== -->
             </div>
             <h2 class="fw-bold mb-0" id="val-fuzzy">INISIALISASI...</h2>
           </div>
@@ -598,7 +608,7 @@
               >
               <select
                 id="calc-pilih-ruang"
-                class="form-select form-control-custom"
+                class="form-select form-select-sm form-control-custom"
                 onchange="isiDayaOtomatis()"
               >
                 <option value="manual">
@@ -996,6 +1006,14 @@
             // Perbaikan Display Status Token Saat Ini menggunakan sisa_kwh_aktif hasil kalkulasi real-time
             if (data.total_rumah) {
               const t = data.total_rumah;
+              const elSelectMode = document.getElementById("pilih-mode-sistem");
+              if (elSelectMode && t.mode_sistem && document.activeElement !== elSelectMode) {
+                elSelectMode.value = t.mode_sistem;
+              }
+              // ==================================================================
+
+              // Tarik data murni dari hardware (SCT & ZMPT) (kode asli di bawahnya...)
+              let dayaAsli = t.daya || 0;
               const sisaKwh =
                 t.sisa_kwh_aktif !== undefined
                   ? t.sisa_kwh_aktif
@@ -1058,13 +1076,22 @@
                 const timeStr = new Date().toLocaleTimeString("id-ID", {
                   hour12: false,
                 });
-                grafikWaktu.push(timeStr);
-                grafikDaya.push(dayaAsli);
-                if (grafikWaktu.length > 12) {
-                  grafikWaktu.shift();
-                  grafikDaya.shift();
+                
+                // Jika grafik masih kosong, atau detik saat ini berbeda dengan detik terakhir di grafik
+                if (grafikWaktu.length === 0 || grafikWaktu[grafikWaktu.length - 1] !== timeStr) {
+                  grafikWaktu.push(timeStr);
+                  grafikDaya.push(dayaAsli);
+                  
+                  if (grafikWaktu.length > 12) {
+                    grafikWaktu.shift();
+                    grafikDaya.shift();
+                  }
+                  currentChart.update();
+                } else {
+                  // Jika detiknya masih sama, cukup perbarui nilai daya pada titik terakhir (tidak membuat titik baru)
+                  grafikDaya[grafikDaya.length - 1] = dayaAsli;
+                  currentChart.update();
                 }
-                currentChart.update();
               }
             }
 
@@ -1134,9 +1161,6 @@
           const isLampuChecked = r.status_lampu ? "checked" : "";
           const isStopKontakChecked = r.status_stopkontak ? "checked" : "";
 
-          
-          // SISIPKAN LOGIKA LENCANA DINAMIS DI SINI:
-       
           let statusBadgeHTML = `<span class="badge bg-success rounded-pill px-3 py-2 shadow-sm" id="status-badge-${index}"><i class="fa-solid fa-check me-2"></i>Sistem Normal</span>`;
 
           if (r.limit_daya > 0 && r.daya > r.limit_daya) {
@@ -1160,9 +1184,6 @@
                                     <h3 class="fw-bold m-0" style="color: var(--aegis-primary);"><i class="fa-solid fa-cube me-3"></i>${r.nama}</h3>
                                     <button class="btn btn-sm btn-outline-danger ms-3 rounded-pill" onclick="hapusRuangan(${index}, '${r.key}')" title="Hapus Ruang"><i class="fa-solid fa-trash"></i></button>
                                 </div>
-                       
-                                <!-- GANTI LENCANA STATIS DENGAN VARIABEL INI: -->
-                              
                                 ${statusBadgeHTML}
                             </div>
                             
@@ -1427,7 +1448,6 @@
         });
       }
 
-      // Perbaikan: ganti percentLampu/percentStop dengan nama variabel yang benar (persenLampu/persenStop)
       function renderRincianAlat(dataRuangan) {
         let htmlContent = "";
         const TARIF_KWH = 1444.7;
@@ -1592,7 +1612,7 @@
           .catch((e) => alert("Gagal menambah ruang!"));
       }
 
-      function hapusRuangan(index, namaKey) {
+      function html_hapus_ruang(index, namaKey) {
         if (
           !confirm(
             `YAKIN INGIN MENGHAPUS ${namaKey.replace(/_/g, " ")}? \nSeluruh data kontrol ruangan ini akan hilang.`,
@@ -1954,6 +1974,22 @@
       window.addEventListener("DOMContentLoaded", () => {
         updateSiklusBabakVisual();
       });
+
+      // === FUNGSI KIRIM PERINTAH MODE DARI WEBSITE ===
+      function kirimModeDariWeb(modeTerpilih) {
+        fetch("/ubah_mode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: modeTerpilih }),
+        })
+          .then((res) => res.json())
+          .then((data) => {
+            console.log("Respon Mode Web:", data.pesan);
+          })
+          .catch((err) => {
+            alert("Gagal mengubah mode dari website!");
+          });
+      }
     </script>
 
     <div
