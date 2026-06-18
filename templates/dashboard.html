@@ -460,11 +460,18 @@
               <h6 class="text-custom-muted fw-bold mb-0">
                 KEPUTUSAN AI (FUZZY)
               </h6>
-              <small style="color: var(--aegis-primary)">Sistem Deteksi Cerdas</small>
-              
+              <small style="color: var(--aegis-primary)"
+                >Sistem Deteksi Cerdas</small
+              >
+
               <!-- === DROPDOWN PEMILIH MODE SINKRON === -->
               <div class="mt-2">
-                <select id="pilih-mode-sistem" class="form-select form-select-sm form-control-custom" style="width: 180px;" onchange="kirimModeDariWeb(this.value)">
+                <select
+                  id="pilih-mode-sistem"
+                  class="form-select form-select-sm form-control-custom"
+                  style="width: 180px"
+                  onchange="kirimModeDariWeb(this.value)"
+                >
                   <option value="optimasi_malam">🌙 Optimasi Malam</option>
                   <option value="optimasi_siang">☀️ Optimasi Siang</option>
                   <option value="open_loop">⚡ Nyalakan Semua</option>
@@ -479,6 +486,7 @@
         </div>
       </div>
 
+      <!-- GRAFIK UTAMA TOTAL DAYA BIRU (DIKEMBALIKAN KE SEMULA) -->
       <div class="row mb-4">
         <div class="col-12">
           <div class="card-custom h-100">
@@ -918,7 +926,7 @@
           const dataTerpilih = allDataRuangan[parseInt(indeksPilihan)];
           if (dataTerpilih) {
             inputWatt.value = Math.round(dataTerpilih.daya);
-            inputWatt.disabled = true; // Kunci input agar tidak bisa diedit saat mode realtime
+            inputWatt.disabled = true; // Kunci input agar tidak edit saat mode realtime
           }
         }
       }
@@ -939,15 +947,18 @@
       }
 
       let allDataRuangan = [];
-      let currentChart = null;
+      let currentChart = null;   // Grafik Utama Balik Semula
       let chartHarian = null;
       let chartMingguan = null;
       let grafikWaktu = [];
-      let grafikDaya = [];
+      let grafikDaya = [];       // Data Daya Utama Balik Semula
       let isRuanganRendered = false; // Mencegah kedip ulang jika tab sudah digambar
       let chartBulanan = null;
       let database = null; // Variabel database global
-      let activeLimitCharts = {}; // Simpan instansi chart limit ruangan
+      let activeRoomLampuCharts = {}; // Menyimpan instansi grafik lampu ruangan
+      let activeRoomColokanCharts = {}; // Menyimpan instansi grafik colokan ruangan
+      let grafikDayaRuangLampu = {}; // Menyimpan data histori lampu real-time
+      let grafikDayaRuangColokan = {}; // Menyimpan data histori colokan real-time
 
       function updateSensor() {
         // Inisialisasi Firebase
@@ -1007,7 +1018,11 @@
             if (data.total_rumah) {
               const t = data.total_rumah;
               const elSelectMode = document.getElementById("pilih-mode-sistem");
-              if (elSelectMode && t.mode_sistem && document.activeElement !== elSelectMode) {
+              if (
+                elSelectMode &&
+                t.mode_sistem &&
+                document.activeElement !== elSelectMode
+              ) {
                 elSelectMode.value = t.mode_sistem;
               }
               // ==================================================================
@@ -1071,13 +1086,10 @@
                 else bar.className = "progress-bar bg-info"; // Biru jika aman
               }
 
-              // Update Grafik Realtime (Menggunakan dayaAsli yang presisi)
+              // --- SINKRONISASI UPDATE GRAFIK UTAMA & GRAFIK KAMAR PARALEL ---
               if (currentChart) {
-                const timeStr = new Date().toLocaleTimeString("id-ID", {
-                  hour12: false,
-                });
+                const timeStr = new Date().toLocaleTimeString("id-ID", { hour12: false });
                 
-                // Jika grafik masih kosong, atau detik saat ini berbeda dengan detik terakhir di grafik
                 if (grafikWaktu.length === 0 || grafikWaktu[grafikWaktu.length - 1] !== timeStr) {
                   grafikWaktu.push(timeStr);
                   grafikDaya.push(dayaAsli);
@@ -1086,12 +1098,51 @@
                     grafikWaktu.shift();
                     grafikDaya.shift();
                   }
-                  currentChart.update();
+
+                  // Masukkan titik daya baru untuk masing-masing ruangan secara realtime
+                  allDataRuangan.forEach((r, index) => {
+                    if (!grafikDayaRuangLampu[index]) grafikDayaRuangLampu[index] = [];
+                    if (!grafikDayaRuangColokan[index]) grafikDayaRuangColokan[index] = [];
+
+                    let rDaya = r.daya || 0;
+                    let rLampu = r.status_lampu ? (rDaya * 0.4) : 0;
+                    let rColokan = r.status_stopkontak ? (rDaya * 0.6) : 0;
+
+                    grafikDayaRuangLampu[index].push(rLampu);
+                    grafikDayaRuangColokan[index].push(rColokan);
+
+                    if (grafikDayaRuangLampu[index].length > 12) {
+                      grafikDayaRuangLampu[index].shift();
+                      grafikDayaRuangColokan[index].shift();
+                    }
+                  });
+
                 } else {
-                  // Jika detiknya masih sama, cukup perbarui nilai daya pada titik terakhir (tidak membuat titik baru)
                   grafikDaya[grafikDaya.length - 1] = dayaAsli;
-                  currentChart.update();
+
+                  // Update nilai terakhir jika detiknya masih sama (menghindari duplikasi sumbu X)
+                  allDataRuangan.forEach((r, index) => {
+                    if (!grafikDayaRuangLampu[index]) grafikDayaRuangLampu[index] = [];
+                    if (!grafikDayaRuangColokan[index]) grafikDayaRuangColokan[index] = [];
+
+                    let rDaya = r.daya || 0;
+                    let rLampu = r.status_lampu ? (rDaya * 0.4) : 0;
+                    let rColokan = r.status_stopkontak ? (rDaya * 0.6) : 0;
+
+                    if (grafikDayaRuangLampu[index].length > 0) {
+                      grafikDayaRuangLampu[index][grafikDayaRuangLampu[index].length - 1] = rLampu;
+                      grafikDayaRuangColokan[index][grafikDayaRuangColokan[index].length - 1] = rColokan;
+                    }
+                  });
                 }
+                
+                currentChart.update();
+
+                // Render ulang grafik masing-masing ruangan yang sedang aktif secara realtime
+                allDataRuangan.forEach((r, index) => {
+                  if (activeRoomLampuCharts[index]) activeRoomLampuCharts[index].update();
+                  if (activeRoomColokanCharts[index]) activeRoomColokanCharts[index].update();
+                });
               }
             }
 
@@ -1099,27 +1150,61 @@
             if (data.ruangan) {
               allDataRuangan = [];
 
-              // Membaca seluruh key ruangan di Firebase secara dinamis
-              Object.keys(data.ruangan).forEach((namaKey) => {
-                // Filter: Hanya ambil ruangan yang namanya bukan angka (mengabaikan dummy "0", "1", dst.)
-                if (isNaN(namaKey)) {
-                  let r = data.ruangan[namaKey];
-                  allDataRuangan.push({
-                    key: namaKey,
-                    nama: namaKey.replace(/_/g, " "),
-                    status_lampu: r.status_lampu || false,
-                    status_stopkontak: r.status_stopkontak || false,
-                    tegangan:
-                      r.tegangan ||
-                      (data.total_rumah ? data.total_rumah.tegangan : 220),
-                    arus: r.arus || 0,
-                    daya: r.daya || 0,
-                    kwh_ruangan: r.kwh_ruangan || 0,
-                    limit_daya: r.limit_daya || 0,
-                    jatah_kuota: r.jatah_kuota || 0,
-                    jadwal_limit: r.jadwal_limit || null,
-                  });
-                }
+              // Daftar 5 Ruangan resmi sesuai instruksi urutan relai fisik dosen
+              const keysResmi = [
+                "Ruangan_0",
+                "Ruangan_1",
+                "Ruangan_2",
+                "Ruangan_3",
+                "Ruangan_4",
+              ];
+
+              // Pemetaan nama alias bahasa Indonesia untuk UI Detail Ruangan
+              const ALIAS_RUANG_INDO = {
+                Ruangan_0: "Kamar Yu Gita",
+                Ruangan_1: "Kamar Linggar",
+                Ruangan_2: "Kamar Yu Anes",
+                Ruangan_3: "Ruang Mesin Cuci",
+                Ruangan_4: "Tempat Jemuran",
+              };
+
+              // Ketetapan batas kapasitas daya bawaan (default) dari dosen
+              const LIMIT_DEFAULT_DOSEN = {
+                Ruangan_0: 350, // Kamar Yu Gita
+                Ruangan_1: 350, // Kamar Linggar
+                Ruangan_2: 500, // Kamar Yu Anes
+                Ruangan_3: 900, // Ruang Mesin Cuci
+                Ruangan_4: 350, // Tempat Jemuran
+              };
+
+              keysResmi.forEach((namaKey) => {
+                let r = data.ruangan[namaKey] || {};
+                let namaTampilan =
+                  ALIAS_RUANG_INDO[namaKey] || namaKey.replace(/_/g, " ");
+                let limitBawaan = LIMIT_DEFAULT_DOSEN[namaKey] || 350;
+
+                // Jika di Firebase belum ada jadwal_limit, isi otomatis dengan batas dari dosen
+                let jadwalLimit = r.jadwal_limit || {
+                  siang: limitBawaan,
+                  malam: limitBawaan,
+                  tidur: limitBawaan,
+                };
+
+                allDataRuangan.push({
+                  key: namaKey,
+                  nama: namaTampilan,
+                  status_lampu: r.status_lampu || false,
+                  status_stopkontak: r.status_stopkontak || false,
+                  tegangan:
+                    r.tegangan ||
+                    (data.total_rumah ? data.total_rumah.tegangan : 220),
+                  arus: r.arus || 0,
+                  daya: r.daya || 0,
+                  kwh_ruangan: r.kwh_ruangan || 0,
+                  limit_daya: r.limit_daya || limitBawaan,
+                  jatah_kuota: r.jatah_kuota || 0,
+                  jadwal_limit: jadwalLimit,
+                });
               });
 
               if (!isRuanganRendered) {
@@ -1131,7 +1216,7 @@
               renderRincianAlat(allDataRuangan);
 
               perbaruiDropdownKalkulator();
-              renderRingkasanDashboard(); // Render ringkasan tabel di dashboard utama secara real-time
+              renderRingkasanDashboard();
             }
           }
         });
@@ -1161,6 +1246,7 @@
           const isLampuChecked = r.status_lampu ? "checked" : "";
           const isStopKontakChecked = r.status_stopkontak ? "checked" : "";
 
+          // Status Lencana Keamanan Dinamis
           let statusBadgeHTML = `<span class="badge bg-success rounded-pill px-3 py-2 shadow-sm" id="status-badge-${index}"><i class="fa-solid fa-check me-2"></i>Sistem Normal</span>`;
 
           if (r.limit_daya > 0 && r.daya > r.limit_daya) {
@@ -1169,195 +1255,234 @@
             statusBadgeHTML = `<span class="badge bg-warning rounded-pill px-3 py-2 shadow-sm text-dark fw-bold" id="status-badge-${index}"><i class="fa-solid fa-hourglass-end me-2"></i>ABNORMAL (OUT OF QUOTA)</span>`;
           }
 
+          // Render Tab Menu Kiri
           tabsList.innerHTML += `
-                    <button class="nav-link text-start shadow-sm fw-bold ${isActive}" id="v-pills-${index}-tab" data-bs-toggle="pill" data-bs-target="#v-pills-${index}" type="button" role="tab">
-                        <i class="fa-solid fa-door-open me-2"></i>${r.nama}
-                    </button>
-                `;
+            <button class="nav-link text-start shadow-sm fw-bold ${isActive}" id="v-pills-${index}-tab" data-bs-toggle="pill" data-bs-target="#v-pills-${index}" type="button" role="tab">
+                <i class="fa-solid fa-door-open me-2"></i>${r.nama}
+            </button>
+          `;
 
+          // Render Isi Panel Detail Kanan
           contentList.innerHTML += `
-                    <div class="tab-pane fade ${showActive}" id="v-pills-${index}" role="tabpanel">
-                        <div class="card-custom h-100 d-flex flex-column" style="padding: 30px;">
-                            
-                            <div class="d-flex justify-content-between align-items-center mb-4 border-bottom pb-3" style="border-color: var(--border-color) !important;">
-                                <div class="d-flex align-items-center">
-                                    <h3 class="fw-bold m-0" style="color: var(--aegis-primary);"><i class="fa-solid fa-cube me-3"></i>${r.nama}</h3>
-                                    <button class="btn btn-sm btn-outline-danger ms-3 rounded-pill" onclick="hapusRuangan(${index}, '${r.key}')" title="Hapus Ruang"><i class="fa-solid fa-trash"></i></button>
-                                </div>
-                                ${statusBadgeHTML}
-                            </div>
-                            
-                            <div class="d-flex justify-content-center align-items-center mb-5 mx-auto p-4 rounded-4 shadow-sm border" style="background-color: var(--bg-color); border-color: var(--border-color) !important; width: 100%; max-width: 400px;">
+            <div class="tab-pane fade ${showActive}" id="v-pills-${index}" role="tabpanel">
+                <div class="card-custom h-100 d-flex flex-column" style="padding: 30px;">
+                    
+                    <div class="d-flex justify-content-between align-items-center mb-4 border-bottom pb-3" style="border-color: var(--border-color) !important;">
+                        <h3 class="fw-bold m-0" style="color: var(--aegis-primary);"><i class="fa-solid fa-cube me-3"></i>${r.nama}</h3>
+                        ${statusBadgeHTML}
+                    </div>
+                    
+                    <div class="d-flex justify-content-center align-items-center mb-5 mx-auto p-4 rounded-4 shadow-sm border" style="background-color: var(--bg-color); border-color: var(--border-color) !important; width: 100%; max-width: 400px;">
+                        <div class="text-center">
+                            <div class="fw-bold fs-6 text-custom-muted mb-3 uppercase tracking-wider">KONTROL POWER RUANGAN</div>
+
+                            <div class="d-flex justify-content-around w-100 mt-3" style="gap: 20px;">
                                 <div class="text-center">
-                                    <div class="fw-bold fs-6 text-custom-muted mb-3 uppercase tracking-wider">KONTROL POWER RUANGAN</div>
-
-                                    <div class="d-flex justify-content-around w-100 mt-3" style="gap: 20px;">
-                                        <div class="text-center">
-                                            <div class="form-check form-switch fs-2 d-flex justify-content-center p-0 mb-1">
-                                                <input class="form-check-input m-0" type="checkbox" role="switch" id="lampu-${index}" ${isLampuChecked} 
-                                                       style="cursor: pointer;" onchange="konfirmasiMati(this, '${r.key}', 'status_lampu')">
-                                            </div>
-                                            <span class="text-custom-muted small fw-bold">Lampu</span>
-                                        </div>
-                                        
-                                        <div class="text-center">
-                                            <div class="form-check form-switch fs-2 d-flex justify-content-center p-0 mb-1">
-                                                <input class="form-check-input m-0" type="checkbox" role="switch" id="stopkontak-${index}" ${isStopKontakChecked} 
-                                                       style="cursor: pointer;" onchange="konfirmasiMati(this, '${r.key}', 'status_stopkontak')">
-                                            </div>
-                                            <span class="text-custom-muted small fw-bold">Colokan</span>
-                                        </div>
+                                    <div class="form-check form-switch fs-2 d-flex justify-content-center p-0 mb-1">
+                                        <input class="form-check-input m-0" type="checkbox" role="switch" id="lampu-${index}" ${isLampuChecked} 
+                                               style="cursor: pointer;" onchange="konfirmasiMati(this, '${r.key}', 'status_lampu')">
                                     </div>
+                                    <span class="text-custom-muted small fw-bold">Lampu</span>
                                 </div>
-                            </div>
-
-                            <div class="row text-center flex-grow-1 align-items-center mb-4">
-                                <div class="col-4 border-end" style="border-color: var(--border-color) !important;">
-                                    <span class="text-custom-muted d-block mb-1 small fw-bold">TEGANGAN</span>
-                                    <strong class="fs-4" id="ruang-v-${index}">${r.tegangan} V</strong>
-                                </div>
-                                <div class="col-4 border-end" style="border-color: var(--border-color) !important;">
-                                    <span class="text-custom-muted d-block mb-1 small fw-bold">ARUS</span>
-                                    <strong class="fs-4" id="ruang-a-${index}">${r.arus} A</strong>
-                                </div>
-                                <div class="col-4">
-                                    <span class="text-custom-muted d-block mb-1 small fw-bold">DAYA</span>
-                                    <strong class="fs-4" style="color: var(--aegis-primary);" id="ruang-w-${index}">${r.daya} W</strong>
-                                </div>
-                            </div>
-
-                            <div class="col-12 mt-3 pt-3 border-top" style="border-color: var(--border-color) !important;">
-                                <span class="text-custom-muted small fw-bold d-block mb-2">
-                                    <i class="fa-solid fa-coins me-2 text-warning"></i>JATAH ALOKASI KUOTA RUANGAN (kWh)
-                                </span>
-                                <div class="input-group">
-                                    <input type="number" step="0.001" class="form-control form-control-custom text-center fw-bold" id="input-quota-${index}" value="${r.jatah_kuota ? r.jatah_kuota.toFixed(3) : "0.000"}">
-                                    <button class="btn fw-bold text-white" style="background-color: var(--aegis-primary);" onclick="simpanJatahKuota(${index}, '${r.key}')">
-                                        SIMPAN KUOTA
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div class="col-12 mt-3 pt-3 border-top" style="border-color: var(--border-color) !important;">
-                                <span class="text-custom-muted small fw-bold d-block mb-2">
-                                    <i class="fa-regular fa-clock me-2 text-info"></i>PENJADWALAN BATAS DAYA DINAMIS (24 JAM)
-                                </span>
-                                <div class="row g-2 text-start">
-                                    <div class="col-4">
-                                      <label class="small text-custom-muted fw-bold">Siang (06-18)</label>
-                                      <input type="number" class="form-control form-control-custom text-center fw-bold" id="limit-siang-${index}" value="${r.jadwal_limit ? r.jadwal_limit.siang || 0 : 0}">
+                                
+                                <div class="text-center">
+                                    <div class="form-check form-switch fs-2 d-flex justify-content-center p-0 mb-1">
+                                        <input class="form-check-input m-0" type="checkbox" role="switch" id="stopkontak-${index}" ${isStopKontakChecked} 
+                                               style="cursor: pointer;" onchange="konfirmasiMati(this, '${r.key}', 'status_stopkontak')">
                                     </div>
-                                    <div class="col-4">
-                                      <label class="small text-custom-muted fw-bold">Malam (18-00)</label>
-                                      <input type="number" class="form-control form-control-custom text-center fw-bold" id="limit-malam-${index}" value="${r.jadwal_limit ? r.jadwal_limit.malam || 0 : 0}">
-                                    </div>
-                                    <div class="col-4">
-                                      <label class="small text-custom-muted fw-bold">Tidur (00-06)</label>
-                                      <input type="number" class="form-control form-control-custom text-center fw-bold" id="limit-tidur-${index}" value="${r.jadwal_limit ? r.jadwal_limit.tidur || 0 : 0}">
-                                    </div>
+                                    <span class="text-custom-muted small fw-bold">Colokan</span>
                                 </div>
-                                <button class="btn w-100 fw-bold text-white mt-3" style="background-color: var(--aegis-primary);" onclick="simpanJadwalLimit(${index}, '${r.key}')">
-                                    <i class="fa-solid fa-floppy-disk me-2"></i>SIMPAN JADWAL LIMIT
-                                </button>
-                            </div>
-
-                            <div class="col-12 mt-4 pt-3 border-top" style="border-color: var(--border-color) !important;">
-                                <span class="text-custom-muted small fw-bold d-block mb-3">
-                                    <i class="fa-solid fa-chart-line me-2 text-warning"></i>Visualisasi Jadwal Limit Daya (Sumbu X: Waktu)
-                                </span>
-                                <div style="height: 180px; position: relative;">
-                                    <canvas id="chart-limit-${index}"></canvas>
-                                </div>
-                            </div>
-                            
-                            <div class="mt-4 pt-3 border-top text-center" style="border-color: var(--border-color) !important;">
-                                <span class="text-custom-muted d-block mb-1 small fw-bold">TOTAL KONSUMSI ENERGI</span>
-                                <strong class="fs-2 text-warning" id="kwh-ruang-${index}">${(r.kwh_ruangan || 0).toFixed(3)} kWh</strong>
                             </div>
                         </div>
                     </div>
-                `;
+
+                    <div class="row text-center flex-grow-1 align-items-center mb-4">
+                        <div class="col-4 border-end" style="border-color: var(--border-color) !important;">
+                            <span class="text-custom-muted d-block mb-1 small fw-bold">TEGANGAN</span>
+                            <strong class="fs-4" id="ruang-v-${index}">${r.tegangan} V</strong>
+                        </div>
+                        <div class="col-4 border-end" style="border-color: var(--border-color) !important;">
+                            <span class="text-custom-muted d-block mb-1 small fw-bold">ARUS</span>
+                            <strong class="fs-4" id="ruang-a-${index}">${r.arus} A</strong>
+                        </div>
+                        <div class="col-4">
+                            <span class="text-custom-muted d-block mb-1 small fw-bold">DAYA</span>
+                            <strong class="fs-4" style="color: var(--aegis-primary);" id="ruang-w-${index}">${r.daya} W</strong>
+                        </div>
+                    </div>
+
+                    <div class="col-12 mt-3 pt-3 border-top" style="border-color: var(--border-color) !important;">
+                        <span class="text-custom-muted small fw-bold d-block mb-2">
+                            <i class="fa-solid fa-coins me-2 text-warning"></i>JATAH ALOKASI KUOTA RUANGAN (kWh)
+                        </span>
+                        <div class="input-group">
+                            <input type="number" step="0.001" class="form-control form-control-custom text-center fw-bold" id="input-quota-${index}" value="${r.jatah_kuota ? r.jatah_kuota.toFixed(3) : "0.000"}">
+                            <button class="btn fw-bold text-white" style="background-color: var(--aegis-primary);" onclick="simpanJatahKuota(${index}, '${r.key}')">
+                                SIMPAN KUOTA
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="col-12 mt-3 pt-3 border-top" style="border-color: var(--border-color) !important;">
+                        <span class="text-custom-muted small fw-bold d-block mb-2">
+                            <i class="fa-regular fa-clock me-2 text-info"></i>PENJADWALAN BATAS DAYA DINAMIS (24 JAM)
+                        </span>
+                        <div class="row g-2 text-start">
+                            <div class="col-4">
+                              <label class="small text-custom-muted fw-bold">Siang (06-18)</label>
+                              <input type="number" class="form-control form-control-custom text-center fw-bold" id="limit-siang-${index}" value="${r.jadwal_limit ? r.jadwal_limit.siang || 0 : 0}">
+                            </div>
+                            <div class="col-4">
+                              <label class="small text-custom-muted fw-bold">Malam (18-00)</label>
+                              <input type="number" class="form-control form-control-custom text-center fw-bold" id="limit-malam-${index}" value="${r.jadwal_limit ? r.jadwal_limit.malam || 0 : 0}">
+                            </div>
+                            <div class="col-4">
+                              <label class="small text-custom-muted fw-bold">Tidur (00-06)</label>
+                              <input type="number" class="form-control form-control-custom text-center fw-bold" id="limit-tidur-${index}" value="${r.jadwal_limit ? r.jadwal_limit.tidur || 0 : 0}">
+                            </div>
+                        </div>
+                        <button class="btn w-100 fw-bold text-white mt-3" style="background-color: var(--aegis-primary);" onclick="simpanJadwalLimit(${index}, '${r.key}')">
+                            <i class="fa-solid fa-floppy-disk me-2"></i>SIMPAN JADWAL LIMIT
+                        </button>
+                    </div>
+
+                    <!-- ELEMEN GRAFIK REAL-TIME PER RUANGAN (BELAH DUA) -->
+                    <div class="row mt-4 pt-3 border-top g-3" style="border-color: var(--border-color) !important;">
+                        <div class="col-md-6">
+                            <span class="text-custom-muted small fw-bold d-block mb-3">
+                                <i class="fa-solid fa-lightbulb me-2 text-warning"></i>Daya Lampu Realtime (W)
+                            </span>
+                            <div style="height: 160px; position: relative;">
+                                <canvas id="chart-ruang-lampu-${index}"></canvas>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <span class="text-custom-muted small fw-bold d-block mb-3">
+                                <i class="fa-solid fa-plug me-2 text-success"></i>Daya Colokan Realtime (W)
+                            </span>
+                            <div style="height: 160px; position: relative;">
+                                <canvas id="chart-ruang-colokan-${index}"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="mt-4 pt-3 border-top text-center" style="border-color: var(--border-color) !important;">
+                        <span class="text-custom-muted d-block mb-1 small fw-bold">TOTAL KONSUMSI ENERGI</span>
+                        <strong class="fs-2 text-warning" id="kwh-ruang-${index}">${(r.kwh_ruangan || 0).toFixed(3)} kWh</strong>
+                    </div>
+                </div>
+            </div>
+          `;
         });
 
-        // Input Tombol Tambahan & Dropdown Laporan
+        // Dropdown laporan di bagian paling bawah tab kiri
         tabsList.innerHTML += `
-                <div class="dropdown mt-3">
-                    <button class="btn w-100 text-white fw-bold shadow-sm dropdown-toggle" 
-                            type="button" id="dropdownMenuButton" data-bs-toggle="dropdown" 
-                            style="background-color: #0ea5e9; border-radius: 8px;">
-                        <i class="fa-solid fa-file-excel me-2"></i>Unduh Laporan
-                    </button>
-                    <ul class="dropdown-menu dropdown-menu-dark w-100 shadow" aria-labelledby="dropdownMenuButton">
-                        <li><a class="dropdown-item" href="/unduh_laporan?range=1">Laporan 24 Jam Terakhir</a></li>
-                        <li><a class="dropdown-item" href="/unduh_laporan?range=10">Laporan 10 Hari Terakhir</a></li>
-                        <li><a class="dropdown-item" href="/unduh_laporan?range=30">Laporan 30 Hari (Bulanan)</a></li>
-                        <li><hr class="dropdown-divider"></li>
-                        <li><a class="dropdown-item" href="/unduh_laporan?range=all">Unduh Semua Riwayat</a></li>
-                    </ul>
-                </div>
+          <div class="dropdown mt-3">
+              <button class="btn w-100 text-white fw-bold shadow-sm dropdown-toggle" 
+                      type="button" id="dropdownMenuButton" data-bs-toggle="dropdown" 
+                      style="background-color: #0ea5e9; border-radius: 8px;">
+                  <i class="fa-solid fa-file-excel me-2"></i>Unduh Laporan
+              </button>
+              <ul class="dropdown-menu dropdown-menu-dark w-100 shadow" aria-labelledby="dropdownMenuButton">
+                  <li><a class="dropdown-item" href="/unduh_laporan?range=1">Laporan 24 Jam Terakhir</a></li>
+                  <li><a class="dropdown-item" href="/unduh_laporan?range=10">Laporan 10 Hari Terakhir</a></li>
+                  <li><a class="dropdown-item" href="/unduh_laporan?range=30">Laporan 30 Hari (Bulanan)</a></li>
+                  <li><hr class="dropdown-divider"></li>
+                  <li><a class="dropdown-item" href="/unduh_laporan?range=all">Unduh Semua Riwayat</a></li>
+              </ul>
+          </div>
+        `;
 
-                <button class="nav-link text-center shadow-sm fw-bold text-white mt-3 border-0" 
-                        style="background-color: #10b981; width: 100%; border-radius: 8px;" 
-                        data-bs-toggle="modal" data-bs-target="#modalTambahRuang" type="button">
-                    <i class="fa-solid fa-plus me-2"></i>Tambah Ruang Baru
-                </button>
-            `;
-
-        // Menggambar grafik limit daya untuk setiap tab ruangan secara instan
+        // Menggambar objek grafik real-time untuk setiap ruangan saat pertama dimuat
         allDataRuangan.forEach((r, index) => {
-          renderChartLimitDaya(index, r);
+          renderChartRuangLampuColokan(index, r);
         });
       }
 
-      // Fungsi Menggambar Grafik Limit Daya Dinamis Step-Line (Sumbu X: Waktu 24 Jam)
-      function renderChartLimitDaya(index, r) {
+      // Fungsi Menggambar Grafik Real-Time Daya Lampu & Colokan per Ruangan
+      function renderChartRuangLampuColokan(index, r) {
         setTimeout(() => {
-          const ctx = document.getElementById(`chart-limit-${index}`);
-          if (!ctx) return;
+          const ctxLampu = document.getElementById(`chart-ruang-lampu-${index}`);
+          const ctxColokan = document.getElementById(`chart-ruang-colokan-${index}`);
+          if (!ctxLampu || !ctxColokan) return;
 
-          // Hancurkan chart lama jika ada
-          if (activeLimitCharts[index]) {
-            activeLimitCharts[index].destroy();
+          // Bersihkan sisa renderan grafik lama jika ada
+          if (activeRoomLampuCharts[index]) {
+            activeRoomLampuCharts[index].destroy();
+          }
+          if (activeRoomColokanCharts[index]) {
+            activeRoomColokanCharts[index].destroy();
           }
 
-          const siangVal = r.jadwal_limit ? r.jadwal_limit.siang || 0 : 0;
-          const malamVal = r.jadwal_limit ? r.jadwal_limit.malam || 0 : 0;
-          const tidurVal = r.jadwal_limit ? r.jadwal_limit.tidur || 0 : 0;
-
-          // Mengisi dataset sumbu X (Jam 00:00 - 23:00)
-          let labels24 = [];
-          let dataLimits = [];
-          for (let jam = 0; jam < 24; jam++) {
-            labels24.push(`${jam.toString().padStart(2, "0")}:00`);
-            if (jam >= 6 && jam < 18) {
-              dataLimits.push(siangVal);
-            } else if (jam >= 18 && jam < 24) {
-              dataLimits.push(malamVal);
-            } else {
-              dataLimits.push(tidurVal);
-            }
+          // Inisialisasi array penampung data jika belum ada
+          if (!grafikDayaRuangLampu[index]) {
+            grafikDayaRuangLampu[index] = [];
+          }
+          if (!grafikDayaRuangColokan[index]) {
+            grafikDayaRuangColokan[index] = [];
           }
 
-          activeLimitCharts[index] = new Chart(ctx, {
+          // 1. Grafik Lampu
+          activeRoomLampuCharts[index] = new Chart(ctxLampu.getContext("2d"), {
             type: "line",
             data: {
-              labels: labels24,
+              labels: grafikWaktu, // Berbagi sumbu waktu (detik) yang sama dengan grafik utama agar sinkron
               datasets: [
                 {
-                  label: "Limit Daya (W)",
-                  data: dataLimits,
-                  borderColor: "#00c3ff",
-                  backgroundColor: "rgba(0, 195, 255, 0.05)",
+                  label: "Lampu (W)",
+                  data: grafikDayaRuangLampu[index],
+                  borderColor: "#ffc107",
+                  backgroundColor: "rgba(255, 193, 7, 0.05)",
                   borderWidth: 2,
                   fill: true,
-                  stepped: true, // Step-Line Chart (Garis Kotak)
-                  pointRadius: 0,
+                  tension: 0.4, 
+                  pointRadius: 2,
                 },
               ],
             },
             options: {
               responsive: true,
               maintainAspectRatio: false,
+              animation: { duration: 0 },
+              plugins: { legend: { display: false } },
+              scales: {
+                y: {
+                  beginAtZero: true,
+                  grid: { color: "rgba(150,150,150,0.05)" },
+                },
+                x: {
+                  grid: { display: false },
+                  ticks: {
+                    maxTicksLimit: 6,
+                    font: { size: 9 },
+                  },
+                },
+              },
+            },
+          });
+
+          // 2. Grafik Colokan
+          activeRoomColokanCharts[index] = new Chart(ctxColokan.getContext("2d"), {
+            type: "line",
+            data: {
+              labels: grafikWaktu, 
+              datasets: [
+                {
+                  label: "Colokan (W)",
+                  data: grafikDayaRuangColokan[index],
+                  borderColor: "#10b981",
+                  backgroundColor: "rgba(16, 185, 129, 0.05)",
+                  borderWidth: 2,
+                  fill: true,
+                  tension: 0.4, 
+                  pointRadius: 2,
+                },
+              ],
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              animation: { duration: 0 },
               plugins: { legend: { display: false } },
               scales: {
                 y: {
@@ -1741,18 +1866,18 @@
       }
 
       // Simpan Jadwal Limit Daya Dinamis 24 Jam ke Firebase (Sesuai Revisi Dosen)
-      function simpanJadwalLimit(indexRuang, namaKey) {
+      function simpanJadwalLimit(indexRoom, namaKey) {
         const siang =
           parseFloat(
-            document.getElementById(`limit-siang-${indexRuang}`).value,
+            document.getElementById(`limit-siang-${indexRoom}`).value,
           ) || 0;
         const malam =
           parseFloat(
-            document.getElementById(`limit-malam-${indexRuang}`).value,
+            document.getElementById(`limit-malam-${indexRoom}`).value,
           ) || 0;
         const tidur =
           parseFloat(
-            document.getElementById(`limit-tidur-${indexRuang}`).value,
+            document.getElementById(`limit-tidur-${indexRoom}`).value,
           ) || 0;
 
         const dbInstance = database || firebase.database();
@@ -1768,13 +1893,6 @@
             alert(
               `✅ Jadwal limit daya untuk ${namaKey.replace(/_/g, " ")} berhasil disimpan!`,
             );
-
-            // Render ulang grafiknya secara instan di sisi lokal web
-            const rLocal = allDataRuangan[indexRuang];
-            if (rLocal) {
-              rLocal.jadwal_limit = { siang, malam, tidur };
-              renderChartLimitDaya(indexRuang, rLocal);
-            }
           })
           .catch((error) => {
             alert("❌ Gagal menyimpan jadwal limit: " + error.message);
