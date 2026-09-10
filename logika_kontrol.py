@@ -26,11 +26,11 @@ def tentukan_aksi(sisa_kwh_aktif, jam_sekarang, pilihan_mode="optimasi_malam", p
         return angka_status, "OPEN LOOP", perintah_relay, "⚡ OPEN LOOP: Semua dinyalakan paksa."
 
     # --- B. PENENTUAN STATUS FUZZY & BUDGET HARIAN ---
-    if angka_status >= 50.0:
+    if angka_status >= 37.5:
         status_teks = "AMAN"
-    elif 25.0 <= angka_status < 50.0:
+    elif 17.5 <= angka_status < 37.5:
         status_teks = "WASPADA"
-    elif 10.0 <= angka_status < 25.0:
+    elif 7.5 <= angka_status < 17.5:
         status_teks = "KRITIS"
     else:
         status_teks = "SANGAT KRITIS"
@@ -50,45 +50,81 @@ def tentukan_aksi(sisa_kwh_aktif, jam_sekarang, pilihan_mode="optimasi_malam", p
         perintah_relay[f"{nama}_lampu"] = "ON"
         perintah_relay[f"{nama}_colokan"] = "ON"
 
-    # --- D. LAPISAN 2: JADWAL BERDASARKAN MODE (SIANG/MALAM) ---
+    # --- D & E. LAPISAN LOGIKA GABUNGAN (JADWAL + STATUS FUZZY) ---
     pesan_mode = ""
-    if pilihan_mode == "optimasi_malam":
-        if 6 <= jam_sekarang <= 17: 
-            for nama in daftar_ruangan: perintah_relay[f"{nama}_lampu"] = "OFF"
-            pesan_mode = "Siang hari (Lampu rumah OFF)."
-        else:
-#            for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_4"]: perintah_relay[f"{nama}_colokan"] = "OFF"
-            pesan_mode = "Malam hari (Colokan prioritas rendah OFF)."
+    pesan_kritis = ""
 
-    elif pilihan_mode == "optimasi_siang":
+    if pilihan_mode == "optimasi_siang":
         if 6 <= jam_sekarang <= 17:
-            for nama in daftar_ruangan: perintah_relay[f"{nama}_lampu"] = "OFF"
-            perintah_relay["Ruangan_3_colokan"] = "OFF" 
-            pesan_mode = "Siang hari (Mesin Cuci & Lampu OFF)."
+            # 1. OPTIMASI SIANG (Waktu Siang: Berat)
+            pesan_mode = "Optimasi Siang (Waktu Siang)"
+            if status_teks == "AMAN":
+                pass # Semua tetap ON (Bawaan Lapisan 1)
+            elif status_teks == "WASPADA":
+                for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_4"]:
+                    perintah_relay[f"{nama}_lampu"] = "OFF"
+            elif status_teks == "KRITIS":
+                for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_4"]:
+                    perintah_relay[f"{nama}_lampu"] = "OFF"
+                    perintah_relay[f"{nama}_colokan"] = "OFF"
+                perintah_relay["Ruangan_2_lampu"] = "OFF" # Sesuai kesepakatan: Ruang 2 Colokan ON, Lampu OFF
+                pesan_kritis = "🟠 KRITIS: Load shedding sebagian dieksekusi!"
+            elif status_teks == "SANGAT KRITIS":
+                for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_2", "Ruangan_4"]:
+                    perintah_relay[f"{nama}_lampu"] = "OFF"
+                    perintah_relay[f"{nama}_colokan"] = "OFF"
+                pesan_kritis = "🔴 SANGAT KRITIS: Semua OFF kecuali Ruangan 3!"
+
         else:
-            for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_4", "Ruangan_2"]: 
+            # 2. OPTIMASI SIANG (Waktu Malam: Irit)
+            pesan_mode = "Optimasi Siang (Waktu Malam)"
+            if status_teks == "AMAN":
+                pass # Semua tetap ON
+            elif status_teks == "WASPADA":
+                for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_4"]:
+                    perintah_relay[f"{nama}_colokan"] = "OFF"
+            elif status_teks == "KRITIS":
+                for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_4"]:
+                    perintah_relay[f"{nama}_lampu"] = "OFF"
+                    perintah_relay[f"{nama}_colokan"] = "OFF"
+                perintah_relay["Ruangan_2_colokan"] = "OFF" # Ruang 2 Lampu tetap ON
+                pesan_kritis = "🟠 KRITIS: Load shedding sebagian dieksekusi!"
+            elif status_teks == "SANGAT KRITIS":
+                for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_2", "Ruangan_4"]:
+                    perintah_relay[f"{nama}_lampu"] = "OFF"
+                    perintah_relay[f"{nama}_colokan"] = "OFF"
+                pesan_kritis = "🔴 SANGAT KRITIS: Semua OFF kecuali Ruangan 3!"
+
+    elif pilihan_mode == "optimasi_malam":
+        if 6 <= jam_sekarang <= 17:
+            # 3. OPTIMASI MALAM (Waktu Siang: RUMAH KOSONG)
+            pesan_mode = "Optimasi Malam (Waktu Siang - Rumah Kosong)"
+            # Apapun status kuotanya, hajar mati semua kecuali Ruang 3!
+            for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_2", "Ruangan_4"]:
                 perintah_relay[f"{nama}_lampu"] = "OFF"
                 perintah_relay[f"{nama}_colokan"] = "OFF"
-            pesan_mode = "Malam hari (Hemat Ekstrem, hanya Mesin Cuci ON)."
-            
+        else:
+            # 4. OPTIMASI MALAM (Waktu Malam: Bebas tapi Dijatah)
+            pesan_mode = "Optimasi Malam (Waktu Malam)"
+            if status_teks == "AMAN":
+                pass # Semua tetap ON
+            elif status_teks == "WASPADA":
+                for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_4"]:
+                    perintah_relay[f"{nama}_colokan"] = "OFF"
+            elif status_teks == "KRITIS":
+                for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_4"]:
+                    perintah_relay[f"{nama}_lampu"] = "OFF"
+                    perintah_relay[f"{nama}_colokan"] = "OFF"
+                perintah_relay["Ruangan_2_colokan"] = "OFF" # Ruang 2 Lampu tetap ON
+                pesan_kritis = "🟠 KRITIS: Load shedding sebagian dieksekusi!"
+            elif status_teks == "SANGAT KRITIS":
+                for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_2", "Ruangan_4"]:
+                    perintah_relay[f"{nama}_lampu"] = "OFF"
+                    perintah_relay[f"{nama}_colokan"] = "OFF"
+                pesan_kritis = "🔴 SANGAT KRITIS: Semua OFF kecuali Ruangan 3!"
+
     elif pilihan_mode == "diemin_aja":
         pesan_mode = "Mode Manual Aktif."
-
-    # --- E. LAPISAN 3: OVERRIDE STATUS KRITIS (TIMPA JADWAL!) ---
-    pesan_kritis = ""
-    if status_teks == "WASPADA":
-        for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_4"]: perintah_relay[f"{nama}_colokan"] = "OFF"
-        pesan_kritis = "🟡 WASPADA: Prioritas 3 dimatikan paksa!"
-        
-    elif status_teks == "KRITIS":
-        for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_4", "Ruangan_2"]: perintah_relay[f"{nama}_colokan"] = "OFF"
-        pesan_kritis = "🟠 KRITIS: Prioritas 2 dan 3 dimatikan paksa!"
-        
-    elif status_teks == "SANGAT KRITIS":
-        for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_4", "Ruangan_2"]:
-            perintah_relay[f"{nama}_colokan"] = "OFF"
-            perintah_relay[f"{nama}_lampu"] = "OFF"
-        pesan_kritis = "🔴 SANGAT KRITIS: Semua beban rumah dimatikan paksa kecuali Mesin Cuci!"
 
     # --- F. GABUNGKAN PESAN TELEGRAM ---
     if status_diintervensi:

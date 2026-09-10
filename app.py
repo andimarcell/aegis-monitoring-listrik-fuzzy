@@ -1,4 +1,6 @@
 import json
+import csv   
+import os
 import threading
 import time
 from datetime import datetime
@@ -203,53 +205,34 @@ def update_sisa_kuota_dan_fuzzy():
 
         arus_skrg = float(res_total.get("arus", 0.0))
         tegangan_skrg = float(res_total.get("tegangan", 0.0))
+        # =========================================================================
+        # REVISI: Panggil logika_kontrol sebagai SATU-SATUNYA OTAK KEPUTUSAN!
+        # app.py tidak boleh melakukan intervensi (matiin_paksa) secara mandiri.
+        # =========================================================================
         msg_telegram = ""
-        st_fuzzy = "AMAN"
-        p_relay = {}
+        _, st_fuzzy_asli, p_relay, _ = tentukan_aksi(sisa_kwh_aktif, jam_skrg, MODE_SISTEM_GLOBAL, pemakaian_hari_ini)
+        st_fuzzy = st_fuzzy_asli if st_fuzzy_asli != "" else "AMAN"
 
-        if sisa_kuota <= 10.0:
-            st_fuzzy = "KRITIS"
+        if st_fuzzy == "SANGAT KRITIS":
             if level_peringatan_terkirim < 6:
-                MODE_SISTEM_GLOBAL = "matiin_paksa"
-                p_relay = {f"{nama}_lampu": "OFF" for nama in DAFTAR_NAMA_RUANG}
-                p_relay.update({f"{nama}_colokan": "OFF" for nama in DAFTAR_NAMA_RUANG})
-
-                eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
-
-                msg_telegram = f"🚨 <b>FASE KRITIS (MERAH)</b> 🚨\nSisa kuota tinggal <b>{round(sisa_kuota, 2)}%</b> ({round(sisa_kwh_aktif, 3)} kWh)! Sistem mengambil alih dan <b>MEMUTUS LISTRIK</b> otomatis!"
+                msg_telegram = f"🚨 <b>FASE SANGAT KRITIS</b> 🚨\nSisa kuota: <b>{round(sisa_kuota, 2)}%</b>! Sistem memutus listrik sesuai prioritas!"
                 level_peringatan_terkirim = 6
-                status_notif_terakhir = "KRITIS"
-            else:
-                _, _, p_relay, _ = tentukan_aksi(sisa_kwh_aktif, jam_skrg, MODE_SISTEM_GLOBAL, pemakaian_hari_ini)
-
-        elif 11.0 <= sisa_kuota <= 30.0:
-            st_fuzzy = "PERINGATAN"
-            _, _, p_relay, _ = tentukan_aksi(sisa_kwh_aktif, jam_skrg, MODE_SISTEM_GLOBAL, pemakaian_hari_ini)
-
-            if sisa_kuota <= 15.0 and level_peringatan_terkirim < 4:
-                msg_telegram = f"⚠️ <b>PERINGATAN (LAST)</b> ⚠️\nSisa Kuota menipis ke <b>{round(sisa_kuota, 2)}%</b> ({round(sisa_kwh_aktif, 3)} kWh).\nListrik akan diputus paksa sebentar lagi di bawah 10%!"
+                status_notif_terakhir = "SANGAT_KRITIS"
+        
+        elif st_fuzzy == "KRITIS":
+            if level_peringatan_terkirim < 4:
+                msg_telegram = f"🟠 <b>FASE KRITIS</b> 🟠\nSisa kuota: <b>{round(sisa_kuota, 2)}%</b>! Melakukan load shedding."
                 level_peringatan_terkirim = 4
-                status_notif_terakhir = "PERINGATAN_LAST"
-
-            elif sisa_kuota <= 25.0 and level_peringatan_terkirim < 2:
-                msg_telegram = f"⚠️ <b>PERINGATAN (1)</b> ⚠️\nSisa Kuota: <b>{round(sisa_kuota, 2)}%</b> ({round(sisa_kwh_aktif, 3)} kWh).\nSistem menunggu keputusan user."
+                status_notif_terakhir = "KRITIS"
+        
+        elif st_fuzzy == "WASPADA":
+            if level_peringatan_terkirim < 2:
+                msg_telegram = f"🟡 <b>WASPADA</b> 🟡\nSisa kuota: <b>{round(sisa_kuota, 2)}%</b>! Menurunkan beban non-prioritas."
                 level_peringatan_terkirim = 2
-                status_notif_terakhir = "PERINGATAN_1"
-
-        else:
-            level_peringatan_terkirim = 0
-            user_sudah_merespon = False
-            status_notif_terakhir = "AMAN"
-
-            if MODE_SISTEM_GLOBAL in ["mode_darurat", "matiin_paksa"]:
-                if 6 <= jam_skrg < 18:
-                    MODE_SISTEM_GLOBAL = "optimasi_siang"
-                else:
-                    MODE_SISTEM_GLOBAL = "optimasi_malam"
-
-                eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
-
-                # PERBAIKAN: Bungkus dengan try-except agar tidak menghentikan perulangan latar belakang
+                status_notif_terakhir = "WASPADA"
+        
+        else: # Fase AMAN
+            if level_peringatan_terkirim > 0:
                 try:
                     bot_telinga.send_message(
                         CHAT_ID,
@@ -258,9 +241,18 @@ def update_sisa_kuota_dan_fuzzy():
                     )
                 except Exception as e_pulih:
                     print(f"⚠️ Gagal kirim Telegram Pulih: {e_pulih}")
+            
+            level_peringatan_terkirim = 0
+            user_sudah_merespon = False
+            status_notif_terakhir = "AMAN"
 
-            _, st_fuzzy_asli, p_relay, _ = tentukan_aksi(sisa_kwh_aktif, jam_skrg, MODE_SISTEM_GLOBAL, pemakaian_hari_ini)
-            st_fuzzy = st_fuzzy_asli if st_fuzzy_asli != "" else "AMAN"
+            # Auto-recovery dari mode darurat jika diaktifkan user via Telegram
+            if MODE_SISTEM_GLOBAL in ["mode_darurat", "matiin_paksa"]:
+                if 6 <= jam_skrg < 18:
+                    MODE_SISTEM_GLOBAL = "optimasi_siang"
+                else:
+                    MODE_SISTEM_GLOBAL = "optimasi_malam"
+                eksekusi_instan_ke_firebase(MODE_SISTEM_GLOBAL)
 
         data_realtime["status_fuzzy"] = st_fuzzy
         data_realtime["sisa_kuota"] = round(sisa_kuota, 2)
@@ -478,6 +470,7 @@ def html_hapus_ruang():
         return jsonify({"pesan": f"Gagal menghapus: {str(e)}"}), 400
 
 
+
 @app.route("/api/terima_data", methods=["POST"])
 def terima_data_esp32():
     global data_realtime
@@ -574,31 +567,99 @@ def unduh_laporan():
         print(f"❌ Error Download: {e}")
         return f"Terjadi kesalahan saat download: {e}", 500
 
-
-@app.route("/generate_dummy", methods=["GET"])
-def generate_dummy():
-    url_riwayat = "https://aegis2429-default-rtdb.firebaseio.com/riwayat_pemakaian.json"
-    data_dummy = [
-        {"daya": 120, "waktu": "08:15:00"},
-        {"daya": 95, "waktu": "10:30:00"},
-        {"daya": 340, "waktu": "12:00:00"},
-        {"daya": 180, "waktu": "14:45:00"},
-        {"daya": 220, "waktu": "16:15:00"},
-        {"daya": 520, "waktu": "18:00:00"},
-        {"daya": 310, "waktu": "20:30:00"},
-        {"daya": 85, "waktu": "22:15:00"},
-    ]
+@app.route("/unduh_excel_rapi")
+@login_required
+def unduh_excel_rapi():
+    nama_file = "Rekaman_24Jam_AEGIS.csv"
     try:
-        requests.delete(url_riwayat)
-        for d in data_dummy:
-            requests.post(url_riwayat, json=d)
-        return (
-            "<h3>✅ Berhasil menyuntikkan data riwayat pemakaian harian ke Firebase! Silakan buka menu Analisis Pemakaian Daya di website Anda.</h3>",
-            200,
-        )
+        # Cek apakah file rekamannya sudah dibuat oleh sistem
+        if os.path.isfile(nama_file):
+            return send_file(
+                nama_file, 
+                mimetype="text/csv", 
+                as_attachment=True, 
+                download_name=f"Data_AEGIS_{datetime.now().strftime('%Y-%m-%d')}.csv"
+            )
+        else:
+            flash("Belum ada data rekaman 24 jam yang tersimpan!", "warning")
+            return redirect(url_for("dashboard"))
     except Exception as e:
-        return f"Gagal menyuntikkan data: {str(e)}", 500
+        print(f"❌ Error Download Rapi: {e}")
+        return f"Terjadi kesalahan: {e}", 500
 
+
+def catat_ke_excel_terus_menerus():
+    while True:
+        try:
+            # Tarik data asli dari Firebase
+            res_ruang = requests.get("https://aegis2429-default-rtdb.firebaseio.com/ruangan.json").json()
+            
+            if res_ruang:
+                waktu_sekarang = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                baris_data = [waktu_sekarang]
+                header = ['Waktu']
+                
+                # Susun data untuk Ruangan 0 sampai 4 menyamping
+                for i in range(5):
+                    nama_ruang = f"Ruangan_{i}"
+                    ruang = res_ruang.get(nama_ruang, {})
+                    
+                    v = round(float(ruang.get("tegangan", 220.0)), 2)
+                    a = round(float(ruang.get("arus", 0.0)), 2)
+                    w = round(float(ruang.get("daya", 0.0)), 2)
+                    kwh = round(float(ruang.get("kwh_ruangan", 0.0)), 2)
+                    
+                    baris_data.extend([v, a, w, kwh])
+                    header.extend([f"R{i} (V)", f"R{i} (A)", f"R{i} (W)", f"R{i} (kWh)"])
+                
+                nama_file = "Rekaman_24Jam_AEGIS.csv"
+                file_baru = not os.path.isfile(nama_file)
+                
+                # Tulis ke file CSV secara kontinu
+                with open(nama_file, mode='a', newline='') as file_csv:
+                    writer = csv.writer(file_csv)
+                    if file_baru:
+                        writer.writerow(header) 
+                    writer.writerow(baris_data) 
+                
+        except Exception as e:
+            print("⚠️ Gagal narik data untuk excel:", e)
+            
+        # Jeda 6 detik sebelum siklus penarikan data berikutnya
+        time.sleep(5)
+
+def catat_ke_excel_bersih_1menit():
+    nama_file_mentah = "Rekaman_24Jam_AEGIS.csv"
+    nama_file_bersih = "Rekaman_Bersih_1Menit_AEGIS.csv"
+    
+    while True:
+        time.sleep(60)
+        
+        try:
+            if os.path.isfile(nama_file_mentah):
+                df = pd.read_csv(nama_file_mentah)
+                df_terakhir = df.tail(12)
+                
+                if not df_terakhir.empty:
+                    waktu_sekarang = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    mean_daya_r3 = round(df_terakhir['R3 (W)'].mean(), 2)
+                    std_daya_r3 = round(df_terakhir['R3 (W)'].std(ddof=0), 2) 
+                    mean_arus_r3 = round(df_terakhir['R3 (A)'].mean(), 2)
+                    std_arus_r3 = round(df_terakhir['R3 (A)'].std(ddof=0), 2)
+                    
+                    baris_bersih = [waktu_sekarang, mean_daya_r3, std_daya_r3, mean_arus_r3, std_arus_r3]
+                    header_bersih = ['Waktu', 'Mean Daya R3 (W)', 'Std Dev Daya R3 (W)', 'Mean Arus R3 (A)', 'Std Dev Arus R3 (A)']
+                    
+                    file_baru = not os.path.isfile(nama_file_bersih)
+                    with open(nama_file_bersih, mode='a', newline='') as file_csv:
+                        writer = csv.writer(file_csv)
+                        if file_baru:
+                            writer.writerow(header_bersih)
+                        writer.writerow(baris_bersih)
+                        
+                    print(f"📊 [STATISTIK] Data 1 menit Ruangan 3 diolah! Mean Daya: {mean_daya_r3} W")
+        except Exception as e:
+            print(f"⚠️ Gagal olah data bersih 1 menit: {e}")
 
 def init_db():
     with app.app_context():
@@ -612,6 +673,9 @@ def init_db():
 if __name__ == "__main__":
     init_db()
     threading.Thread(target=robot_penjaga, daemon=True).start()
+    threading.Thread(target=catat_ke_excel_terus_menerus, daemon=True).start()
+
+    threading.Thread(target=catat_ke_excel_bersih_1menit, daemon=True).start()
 
     print("🚀 AEGIS SYSTEM ONLINE & SINKRON!")
     app.run(host="0.0.0.0", port=5000, debug=True, use_reloader=False)
