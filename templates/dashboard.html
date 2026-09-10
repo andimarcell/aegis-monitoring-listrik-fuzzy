@@ -486,7 +486,7 @@
         </div>
       </div>
 
-      <!-- GRAFIK UTAMA TOTAL DAYA BIRU (DIKEMBALIKAN KE SEMULA) -->
+      <!-- GRAFIK UTAMA TOTAL DAYA BIRU -->
       <div class="row mb-4">
         <div class="col-12">
           <div class="card-custom h-100">
@@ -502,7 +502,7 @@
         </div>
       </div>
 
-      <!-- PANEL RINGKASAN STATUS & BATAS DAYA RUANGAN (REVISI DOSEN) -->
+      <!-- PANEL RINGKASAN STATUS & BATAS DAYA RUANGAN -->
       <div class="row mb-5">
         <div class="col-12">
           <div class="card-custom">
@@ -622,7 +622,6 @@
                 <option value="manual">
                   -- Ketik Manual (Ketik di bawah) --
                 </option>
-                <!-- Pilihan ruangan akan terisi otomatis oleh JS -->
               </select>
             </div>
             <div class="mb-3">
@@ -903,11 +902,9 @@
         const selectRuang = document.getElementById("calc-pilih-ruang");
         if (!selectRuang) return;
 
-        // Bersihkan opsi lama, sisakan opsi ketik manual
         selectRuang.innerHTML =
           '<option value="manual">-- Ketik Manual (Ketik di bawah) --</option>';
 
-        // Masukkan semua ruangan yang aktif secara dinamis
         allDataRuangan.forEach((r, index) => {
           selectRuang.innerHTML += `<option value="${index}">${r.nama} (${Math.round(r.daya)} W)</option>`;
         });
@@ -921,12 +918,12 @@
 
         if (indeksPilihan === "manual") {
           inputWatt.value = "";
-          inputWatt.disabled = false; // Izinkan mengetik manual
+          inputWatt.disabled = false;
         } else {
           const dataTerpilih = allDataRuangan[parseInt(indeksPilihan)];
           if (dataTerpilih) {
             inputWatt.value = Math.round(dataTerpilih.daya);
-            inputWatt.disabled = true; // Kunci input agar tidak edit saat mode realtime
+            inputWatt.disabled = true;
           }
         }
       }
@@ -939,7 +936,7 @@
           document.getElementById("calc-tarif").value,
         );
         const tarifDasar = isNaN(tarifInput) ? 1444.7 : tarifInput;
-        const biayaHarian = ((w * h) / 1000) * 1444.7;
+        const biayaHarian = ((w * h) / 1000) * tarifDasar;
         document.getElementById("res-hari").innerText =
           "Rp " + Math.round(biayaHarian).toLocaleString("id-ID");
         document.getElementById("res-bulan").innerText =
@@ -947,35 +944,33 @@
       }
 
       let allDataRuangan = [];
-      let currentChart = null;   // Grafik Utama Balik Semula
+      let currentChart = null;   
       let chartHarian = null;
       let chartMingguan = null;
       let grafikWaktu = [];
-      let grafikDaya = [];       // Data Daya Utama Balik Semula
-      let isRuanganRendered = false; // Mencegah kedip ulang jika tab sudah digambar
+      let grafikDaya = [];       
+      let isRuanganRendered = false; 
       let chartBulanan = null;
-      let database = null; // Variabel database global
-      let activeRoomLampuCharts = {}; // Menyimpan instansi grafik lampu ruangan
-      let activeRoomColokanCharts = {}; // Menyimpan instansi grafik colokan ruangan
-      let grafikDayaRuangLampu = {}; // Menyimpan data histori lampu real-time
-      let grafikDayaRuangColokan = {}; // Menyimpan data histori colokan real-time
+      let database = null; 
+      let activeRoomLampuCharts = {}; 
+      let activeRoomColokanCharts = {}; 
+      let grafikDayaRuangLampu = {}; 
+      let grafikDayaRuangColokan = {}; 
 
       function updateSensor() {
-        // Inisialisasi Firebase
         const firebaseConfig = {
           databaseURL: "https://aegis2429-default-rtdb.firebaseio.com/",
         };
         if (!firebase.apps.length) {
           firebase.initializeApp(firebaseConfig);
         }
-        database = firebase.database(); // Memakai instansi database global
+        database = firebase.database(); 
 
-        // Realtime Listener untuk Riwayat Pembelian Token (Tanpa Tombol Hapus / Read-Only)
         database.ref("riwayat_token").on("value", (snapshot) => {
           const tabel = document.getElementById("tabel-riwayat-token");
           if (!tabel) return;
 
-          tabel.innerHTML = ""; // Bersihkan tabel sebelum render ulang
+          tabel.innerHTML = ""; 
           const dataRiwayat = snapshot.val();
 
           if (!dataRiwayat) {
@@ -988,7 +983,6 @@
             return;
           }
 
-          // Render baris data secara read-only (Data terbaru di atas)
           const keys = Object.keys(dataRiwayat).reverse();
           keys.forEach((key) => {
             const item = dataRiwayat[key];
@@ -1014,143 +1008,10 @@
           if (data) {
             console.log("Data Firebase Masuk:", data);
 
-            // Perbaikan Display Status Token Saat Ini menggunakan sisa_kwh_aktif hasil kalkulasi real-time
-            if (data.total_rumah) {
-              const t = data.total_rumah;
-              const elSelectMode = document.getElementById("pilih-mode-sistem");
-              if (
-                elSelectMode &&
-                t.mode_sistem &&
-                document.activeElement !== elSelectMode
-              ) {
-                elSelectMode.value = t.mode_sistem;
-              }
-              // ==================================================================
-
-              // Tarik data murni dari hardware (SCT & ZMPT) (kode asli di bawahnya...)
-              let dayaAsli = t.daya || 0;
-              const sisaKwh =
-                t.sisa_kwh_aktif !== undefined
-                  ? t.sisa_kwh_aktif
-                  : t.sisa_kuota || 0;
-              document.getElementById("val-sisa-token-total").innerText =
-                Number(sisaKwh).toFixed(2) + " kWh";
-            }
-
-            document.getElementById("aegis-global-msg").style.backgroundColor =
-              "#198754"; // Mengubah warna spanduk menjadi Hijau (Success)
-            document.getElementById("aegis-msg-title").innerText =
-              "STATUS: TERHUBUNG (ONLINE)";
-            document.getElementById("aegis-msg-desc").innerText =
-              "Sistem cerdas AEGIS berhasil tersinkronisasi penuh dengan cloud.";
-            document.getElementById("aegis-icon").className =
-              "fa-solid fa-circle-check fs-2 me-3"; // Mengubah ikon spinner menjadi check-mark
-
-            // Update Panel Total
-            if (data.total_rumah) {
-              const t = data.total_rumah;
-
-              // Tarik data murni dari hardware (SCT & ZMPT)
-              let dayaAsli = t.daya || 0;
-              let teganganAsli = t.tegangan || 0;
-              let arusAsli = t.arus || 0;
-
-              // Tampilkan ke Web Panel Atas
-              document.getElementById("val-watt").innerText =
-                Math.round(dayaAsli) + " W";
-              document.getElementById("val-volt").innerText =
-                Math.round(teganganAsli) + " V";
-              document.getElementById("val-ampere").innerText =
-                arusAsli.toFixed(2) + " A";
-
-              // Update Status Global
-              let batasDayaRumah = 900; // Sesuaikan batas daya rumah Anda (misal 900 Watt)
-              let persenBeban = Math.round((dayaAsli / batasDayaRumah) * 100);
-              if (persenBeban > 100) persenBeban = 100; // Batasi maksimal 100%
-
-              document.getElementById("val-beban").innerText =
-                persenBeban + "%";
-              document.getElementById("val-kuota").innerText =
-                (t.sisa_kuota || 0) + "%";
-              document.getElementById("val-fuzzy").innerText =
-                t.status_fuzzy || "AMAN";
-
-              // Update Bar Beban secara visual
-              const bar = document.getElementById("bar-beban");
-              if (bar) {
-                bar.style.width = persenBeban + "%";
-                if (persenBeban > 80)
-                  bar.className = "progress-bar bg-danger"; // Merah jika overload
-                else if (persenBeban > 50)
-                  bar.className = "progress-bar bg-warning"; // Kuning jika waspada
-                else bar.className = "progress-bar bg-info"; // Biru jika aman
-              }
-
-              // --- SINKRONISASI UPDATE GRAFIK UTAMA & GRAFIK KAMAR PARALEL ---
-              if (currentChart) {
-                const timeStr = new Date().toLocaleTimeString("id-ID", { hour12: false });
-                
-                if (grafikWaktu.length === 0 || grafikWaktu[grafikWaktu.length - 1] !== timeStr) {
-                  grafikWaktu.push(timeStr);
-                  grafikDaya.push(dayaAsli);
-                  
-                  if (grafikWaktu.length > 12) {
-                    grafikWaktu.shift();
-                    grafikDaya.shift();
-                  }
-
-                  // Masukkan titik daya baru untuk masing-masing ruangan secara realtime
-                  allDataRuangan.forEach((r, index) => {
-                    if (!grafikDayaRuangLampu[index]) grafikDayaRuangLampu[index] = [];
-                    if (!grafikDayaRuangColokan[index]) grafikDayaRuangColokan[index] = [];
-
-                    let rDaya = r.daya || 0;
-                    let rLampu = r.status_lampu ? (rDaya * 0.4) : 0;
-                    let rColokan = r.status_stopkontak ? (rDaya * 0.6) : 0;
-
-                    grafikDayaRuangLampu[index].push(rLampu);
-                    grafikDayaRuangColokan[index].push(rColokan);
-
-                    if (grafikDayaRuangLampu[index].length > 12) {
-                      grafikDayaRuangLampu[index].shift();
-                      grafikDayaRuangColokan[index].shift();
-                    }
-                  });
-
-                } else {
-                  grafikDaya[grafikDaya.length - 1] = dayaAsli;
-
-                  // Update nilai terakhir jika detiknya masih sama (menghindari duplikasi sumbu X)
-                  allDataRuangan.forEach((r, index) => {
-                    if (!grafikDayaRuangLampu[index]) grafikDayaRuangLampu[index] = [];
-                    if (!grafikDayaRuangColokan[index]) grafikDayaRuangColokan[index] = [];
-
-                    let rDaya = r.daya || 0;
-                    let rLampu = r.status_lampu ? (rDaya * 0.4) : 0;
-                    let rColokan = r.status_stopkontak ? (rDaya * 0.6) : 0;
-
-                    if (grafikDayaRuangLampu[index].length > 0) {
-                      grafikDayaRuangLampu[index][grafikDayaRuangLampu[index].length - 1] = rLampu;
-                      grafikDayaRuangColokan[index][grafikDayaRuangColokan[index].length - 1] = rColokan;
-                    }
-                  });
-                }
-                
-                currentChart.update();
-
-                // Render ulang grafik masing-masing ruangan yang sedang aktif secara realtime
-                allDataRuangan.forEach((r, index) => {
-                  if (activeRoomLampuCharts[index]) activeRoomLampuCharts[index].update();
-                  if (activeRoomColokanCharts[index]) activeRoomColokanCharts[index].update();
-                });
-              }
-            }
-
-            // Update Data Ruangan (Versi Dinamis)
+            // === PERBAIKAN URUTAN: Proses data.ruangan terlebih dahulu ===
             if (data.ruangan) {
               allDataRuangan = [];
 
-              // Daftar 5 Ruangan resmi sesuai instruksi urutan relai fisik dosen
               const keysResmi = [
                 "Ruangan_0",
                 "Ruangan_1",
@@ -1159,7 +1020,6 @@
                 "Ruangan_4",
               ];
 
-              // Pemetaan nama alias bahasa Indonesia untuk UI Detail Ruangan
               const ALIAS_RUANG_INDO = {
                 Ruangan_0: "Ruangan_0",
                 Ruangan_1: "Ruangan_1",
@@ -1168,13 +1028,12 @@
                 Ruangan_4: "Ruangan_4",
               };
 
-              // Ketetapan batas kapasitas daya bawaan (default) dari dosen
               const LIMIT_DEFAULT_DOSEN = {
-                Ruangan_0: 350, // Kamar Yu Gita
-                Ruangan_1: 350, // Kamar Linggar
-                Ruangan_2: 500, // Kamar Yu Anes
-                Ruangan_3: 900, // Ruang Mesin Cuci
-                Ruangan_4: 350, // Tempat Jemuran
+                Ruangan_0: 350, 
+                Ruangan_1: 350, 
+                Ruangan_2: 500, 
+                Ruangan_3: 900, 
+                Ruangan_4: 350, 
               };
 
               keysResmi.forEach((namaKey) => {
@@ -1183,7 +1042,6 @@
                   ALIAS_RUANG_INDO[namaKey] || namaKey.replace(/_/g, " ");
                 let limitBawaan = LIMIT_DEFAULT_DOSEN[namaKey] || 350;
 
-                // Jika di Firebase belum ada jadwal_limit, isi otomatis dengan batas dari dosen
                 let jadwalLimit = r.jadwal_limit || {
                   siang: limitBawaan,
                   malam: limitBawaan,
@@ -1214,15 +1072,138 @@
                 updateAngkaRuangan();
               }
               renderRincianAlat(allDataRuangan);
-
               perbaruiDropdownKalkulator();
               renderRingkasanDashboard();
+            }
+
+            document.getElementById("aegis-global-msg").style.backgroundColor =
+              "#198754"; 
+            document.getElementById("aegis-msg-title").innerText =
+              "STATUS: TERHUBUNG (ONLINE)";
+            document.getElementById("aegis-msg-desc").innerText =
+              "Sistem cerdas AEGIS berhasil tersinkronisasi penuh dengan cloud.";
+            document.getElementById("aegis-icon").className =
+              "fa-solid fa-circle-check fs-2 me-3"; 
+
+            // Update Panel Total
+            if (data.total_rumah) {
+              const t = data.total_rumah;
+
+              const elSelectMode = document.getElementById("pilih-mode-sistem");
+              if (
+                elSelectMode &&
+                t.mode_sistem &&
+                document.activeElement !== elSelectMode
+              ) {
+                elSelectMode.value = t.mode_sistem;
+              }
+
+              let dayaAsli = t.daya || 0;
+              let teganganAsli = t.tegangan || 0;
+              let arusAsli = t.arus || 0;
+
+              const sisaKwh =
+                t.sisa_kwh_aktif !== undefined
+                  ? t.sisa_kwh_aktif
+                  : t.sisa_kuota || 0;
+              document.getElementById("val-sisa-token-total").innerText =
+                Number(sisaKwh).toFixed(2) + " kWh";
+
+              document.getElementById("val-watt").innerText =
+                Math.round(dayaAsli) + " W";
+              document.getElementById("val-volt").innerText =
+                Math.round(teganganAsli) + " V";
+              document.getElementById("val-ampere").innerText =
+                arusAsli.toFixed(2) + " A";
+
+              let batasDayaRumah = 900; 
+              let persenBeban = Math.round((dayaAsli / batasDayaRumah) * 100);
+              if (persenBeban > 100) persenBeban = 100; 
+
+              document.getElementById("val-beban").innerText =
+                persenBeban + "%";
+              document.getElementById("val-kuota").innerText =
+                (t.sisa_kuota || 0) + "%";
+              document.getElementById("val-fuzzy").innerText =
+                t.status_fuzzy || "AMAN";
+
+              const bar = document.getElementById("bar-beban");
+              if (bar) {
+                bar.style.width = persenBeban + "%";
+                if (persenBeban > 80)
+                  bar.className = "progress-bar bg-danger"; 
+                else if (persenBeban > 50)
+                  bar.className = "progress-bar bg-warning"; 
+                else bar.className = "progress-bar bg-info"; 
+              }
+
+              // --- SINKRONISASI UPDATE GRAFIK UTAMA & GRAFIK RUANGAN PARALEL ---
+              if (currentChart) {
+                const timeStr = new Date().toLocaleTimeString("id-ID", { hour12: false });
+                
+                if (grafikWaktu.length === 0 || grafikWaktu[grafikWaktu.length - 1] !== timeStr) {
+                  grafikWaktu.push(timeStr);
+                  grafikDaya.push(dayaAsli);
+                  
+                  if (grafikWaktu.length > 12) {
+                    grafikWaktu.shift();
+                    grafikDaya.shift();
+                  }
+
+                  allDataRuangan.forEach((r, index) => {
+                    if (!grafikDayaRuangLampu[index]) grafikDayaRuangLampu[index] = [];
+                    if (!grafikDayaRuangColokan[index]) grafikDayaRuangColokan[index] = [];
+
+                    let rDaya = r.daya || 0;
+                    let rLampu = r.status_lampu ? (rDaya * 0.4) : 0;
+                    let rColokan = r.status_stopkontak ? (rDaya * 0.6) : 0;
+
+                    grafikDayaRuangLampu[index].push(rLampu);
+                    grafikDayaRuangColokan[index].push(rColokan);
+
+                    if (grafikDayaRuangLampu[index].length > 12) {
+                      grafikDayaRuangLampu[index].shift();
+                      grafikDayaRuangColokan[index].shift();
+                    }
+                  });
+
+                } else {
+                  grafikDaya[grafikDaya.length - 1] = dayaAsli;
+
+                  allDataRuangan.forEach((r, index) => {
+                    if (!grafikDayaRuangLampu[index]) grafikDayaRuangLampu[index] = [];
+                    if (!grafikDayaRuangColokan[index]) grafikDayaRuangColokan[index] = [];
+
+                    let rDaya = r.daya || 0;
+                    let rLampu = r.status_lampu ? (rDaya * 0.4) : 0;
+                    let rColokan = r.status_stopkontak ? (rDaya * 0.6) : 0;
+
+                    if (grafikDayaRuangLampu[index].length > 0) {
+                      grafikDayaRuangLampu[index][grafikDayaRuangLampu[index].length - 1] = rLampu;
+                      grafikDayaRuangColokan[index][grafikDayaRuangColokan[index].length - 1] = rColokan;
+                    }
+                  });
+                }
+                
+                currentChart.update();
+
+                allDataRuangan.forEach((r, index) => {
+                  if (activeRoomLampuCharts[index]) {
+                    // Update skala Y dinamis mengikuti kapasitas maksimum terbaru
+                    activeRoomLampuCharts[index].options.scales.y.suggestedMax = r.limit_daya || 350;
+                    activeRoomLampuCharts[index].update();
+                  }
+                  if (activeRoomColokanCharts[index]) {
+                    activeRoomColokanCharts[index].options.scales.y.suggestedMax = r.limit_daya || 350;
+                    activeRoomColokanCharts[index].update();
+                  }
+                });
+              }
             }
           }
         });
       }
 
-      // Membuat layout Kiri (Tab) & Kanan (Detail)
       function renderListRuangan() {
         const loading = document.getElementById("loading-ruangan");
         const tabsContainer = document.getElementById("ruangan-tabs-container");
@@ -1246,7 +1227,6 @@
           const isLampuChecked = r.status_lampu ? "checked" : "";
           const isStopKontakChecked = r.status_stopkontak ? "checked" : "";
 
-          // Status Lencana Keamanan Dinamis
           let statusBadgeHTML = `<span class="badge bg-success rounded-pill px-3 py-2 shadow-sm" id="status-badge-${index}"><i class="fa-solid fa-check me-2"></i>Sistem Normal</span>`;
 
           if (r.limit_daya > 0 && r.daya > r.limit_daya) {
@@ -1255,14 +1235,12 @@
             statusBadgeHTML = `<span class="badge bg-warning rounded-pill px-3 py-2 shadow-sm text-dark fw-bold" id="status-badge-${index}"><i class="fa-solid fa-hourglass-end me-2"></i>ABNORMAL (OUT OF QUOTA)</span>`;
           }
 
-          // Render Tab Menu Kiri
           tabsList.innerHTML += `
             <button class="nav-link text-start shadow-sm fw-bold ${isActive}" id="v-pills-${index}-tab" data-bs-toggle="pill" data-bs-target="#v-pills-${index}" type="button" role="tab">
                 <i class="fa-solid fa-door-open me-2"></i>${r.nama}
             </button>
           `;
 
-          // Render Isi Panel Detail Kanan
           contentList.innerHTML += `
             <div class="tab-pane fade ${showActive}" id="v-pills-${index}" role="tabpanel">
                 <div class="card-custom h-100 d-flex flex-column" style="padding: 30px;">
@@ -1375,7 +1353,6 @@
           `;
         });
 
-        // Dropdown laporan di bagian paling bawah tab kiri
         tabsList.innerHTML += `
           <div class="dropdown mt-3">
               <button class="btn w-100 text-white fw-bold shadow-sm dropdown-toggle" 
@@ -1393,7 +1370,6 @@
           </div>
         `;
 
-        // Menggambar objek grafik real-time untuk setiap ruangan saat pertama dimuat
         allDataRuangan.forEach((r, index) => {
           renderChartRuangLampuColokan(index, r);
         });
@@ -1406,7 +1382,6 @@
           const ctxColokan = document.getElementById(`chart-ruang-colokan-${index}`);
           if (!ctxLampu || !ctxColokan) return;
 
-          // Bersihkan sisa renderan grafik lama jika ada
           if (activeRoomLampuCharts[index]) {
             activeRoomLampuCharts[index].destroy();
           }
@@ -1414,7 +1389,6 @@
             activeRoomColokanCharts[index].destroy();
           }
 
-          // Inisialisasi array penampung data jika belum ada
           if (!grafikDayaRuangLampu[index]) {
             grafikDayaRuangLampu[index] = [];
           }
@@ -1422,11 +1396,11 @@
             grafikDayaRuangColokan[index] = [];
           }
 
-          // 1. Grafik Lampu
+          // 1. Grafik Lampu (Dengan batas suggestedMax dinamis)
           activeRoomLampuCharts[index] = new Chart(ctxLampu.getContext("2d"), {
             type: "line",
             data: {
-              labels: grafikWaktu, // Berbagi sumbu waktu (detik) yang sama dengan grafik utama agar sinkron
+              labels: grafikWaktu, 
               datasets: [
                 {
                   label: "Lampu (W)",
@@ -1448,6 +1422,7 @@
               scales: {
                 y: {
                   beginAtZero: true,
+                  suggestedMax: r.limit_daya || 350, // Penyamaan skala dasar sumbu Y
                   grid: { color: "rgba(150,150,150,0.05)" },
                 },
                 x: {
@@ -1461,7 +1436,7 @@
             },
           });
 
-          // 2. Grafik Colokan
+          // 2. Grafik Colokan (Dengan batas suggestedMax dinamis)
           activeRoomColokanCharts[index] = new Chart(ctxColokan.getContext("2d"), {
             type: "line",
             data: {
@@ -1487,6 +1462,7 @@
               scales: {
                 y: {
                   beginAtZero: true,
+                  suggestedMax: r.limit_daya || 350, // Penyamaan skala dasar sumbu Y
                   grid: { color: "rgba(150,150,150,0.05)" },
                 },
                 x: {
@@ -1502,7 +1478,6 @@
         }, 100);
       }
 
-      // Tambahan Fungsi Konfirmasi
       function konfirmasiMati(el, namaKey, jenisAlat) {
         const status_baru = el.checked;
         const kata_status = status_baru ? "menghidupkan" : "mematikan";
@@ -1544,7 +1519,17 @@
           const elKwh = document.getElementById(`kwh-ruang-${index}`);
           const elQuota = document.getElementById(`quota-ruang-${index}`);
 
-          // Perbarui Lencana Status secara otomatis & real-time
+          // === SINKRONISASI AKTIF: Pembaruan tombol saklar (toggle) real-time dari Firebase ===
+          const checkboxLampu = document.getElementById(`lampu-${index}`);
+          const checkboxStopkontak = document.getElementById(`stopkontak-${index}`);
+          
+          if (checkboxLampu && document.activeElement !== checkboxLampu) {
+            checkboxLampu.checked = (r.status_lampu === true || r.status_lampu === "ON");
+          }
+          if (checkboxStopkontak && document.activeElement !== checkboxStopkontak) {
+            checkboxStopkontak.checked = (r.status_stopkontak === true || r.status_stopkontak === "ON");
+          }
+
           const containerBadge = document.getElementById(
             `status-badge-${index}`,
           );
@@ -1586,9 +1571,7 @@
           let persenStop = totalDaya > 0 ? 60 : 0;
 
           let biayaLampu = ((dayaLampu / 1000) * TARIF_KWH).toFixed(0);
-          let biayaStopkontak = ((dayaStopkontak / 1000) * TARIF_KWH).toFixed(
-            0,
-          );
+          let biayaStopkontak = ((dayaStopkontak / 1000) * TARIF_KWH).toFixed(0);
 
           htmlContent += `
                 <div class="col-md-6 mb-4">
@@ -1763,7 +1746,6 @@
         updateSensor();
       });
 
-      // Fungsi Simpan Token Baru ke Firebase dengan Riwayat Pembelian yang Presisi
       function simpanTokenKeFirebase() {
         const nilaiToken = document.getElementById("input-token-baru").value;
         if (!nilaiToken) return alert("Masukan nilai token terlebih dahulu.");
@@ -1775,7 +1757,6 @@
           .ref("pengaturan/token_dibeli")
           .set(parseFloat(nilaiToken))
           .then(() => {
-            // Simpan catatan riwayat transaksi secara permanen ke cloud
             return dbInstance.ref("riwayat_token").push({
               tanggal: tgl,
               jumlah: parseFloat(nilaiToken),
@@ -1865,7 +1846,6 @@
         }
       }
 
-      // Simpan Jadwal Limit Daya Dinamis 24 Jam ke Firebase (Sesuai Revisi Dosen)
       function simpanJadwalLimit(indexRoom, namaKey) {
         const siang =
           parseFloat(
@@ -1899,7 +1879,6 @@
           });
       }
 
-      // Fungsi Hapus Baris Transaksi sekaligus Mengurangi Saldo Aktif secara otomatis
       function hapusRiwayatSatu(key) {
         if (
           !confirm(
@@ -1910,7 +1889,6 @@
 
         const dbInstance = database || firebase.database();
 
-        // Ambil detail data transaksi yang ingin dihapus terlebih dahulu
         dbInstance
           .ref(`riwayat_token/${key}`)
           .once("value")
@@ -1920,22 +1898,18 @@
 
             const jumlahRefund = parseFloat(transaksi.jumlah || 0.0);
 
-            // Baca saldo aktif saat ini di Firebase
             return dbInstance
               .ref("total_rumah/sisa_kwh_aktif")
               .once("value")
               .then((saldoSnapshot) => {
                 const saldoLama = parseFloat(saldoSnapshot.val() || 0.0);
-                // Hitung saldo baru (tidak boleh minus di bawah 0)
                 const saldoBaru = Math.max(0.0, saldoLama - jumlahRefund);
 
-                // Update saldo aktif baru ke Firebase
                 return dbInstance
                   .ref("total_rumah")
                   .update({ sisa_kwh_aktif: saldoBaru });
               })
               .then(() => {
-                // Hapus data transaksi dari riwayat_token
                 return dbInstance.ref(`riwayat_token/${key}`).remove();
               });
           })
@@ -1949,7 +1923,6 @@
           });
       }
 
-      // Fungsi Hapus Semua Transaksi sekaligus Me-reset Saldo Aktif kembali ke 0.0
       function hapusSemuaRiwayatToken() {
         if (
           !confirm(
@@ -1964,7 +1937,6 @@
           .ref("riwayat_token")
           .remove()
           .then(() => {
-            // Set saldo aktif menjadi 0.0
             return dbInstance
               .ref("total_rumah")
               .update({ sisa_kwh_aktif: 0.0 });
@@ -2001,7 +1973,6 @@
           });
       }
 
-      // Fungsi Render Tabel Ringkasan untuk Dashboard Utama (Revisi Dosen)
       function renderRingkasanDashboard() {
         const tbody = document.getElementById("tabel-ringkasan-dashboard");
         if (!tbody) return;
@@ -2009,7 +1980,6 @@
         tbody.innerHTML = "";
 
         allDataRuangan.forEach((r, index) => {
-          // Menentukan Lencana Status Keamanan Mini
           let badgeHTML = `<span class="badge bg-success">Normal</span>`;
           if (r.limit_daya > 0 && r.daya > r.limit_daya) {
             badgeHTML = `<span class="badge bg-danger animate-pulse">OVERLOAD</span>`;
@@ -2017,7 +1987,6 @@
             badgeHTML = `<span class="badge bg-warning text-dark">OUT OF QUOTA</span>`;
           }
 
-          // Format Ikon Saklar Aktif
           const lampuIcon = r.status_lampu
             ? '<i class="fa-solid fa-lightbulb text-warning me-2" title="Lampu Menyala"></i>'
             : '<i class="fa-regular fa-lightbulb text-muted me-2" title="Lampu Mati"></i>';
@@ -2045,11 +2014,9 @@
         });
       }
 
-      // Fungsi Pintas Berpindah dari Dashboard Langsung ke Tab Ruangan Terkait
       function pindahKeDetailRuangan(index) {
         pindahTab("ruangan");
 
-        // Tunggu transisi navigasi sesaat sebelum men-trigger klik tombol tab
         setTimeout(() => {
           const tabBtn = document.getElementById(`v-pills-${index}-tab`);
           if (tabBtn) {
@@ -2059,7 +2026,7 @@
       }
 
       function updateSiklusBabakVisual() {
-        const tglHariIni = new Date().getDate(); // Membaca tanggal sistem hari ini (1 s/d 31)
+        const tglHariIni = new Date().getDate(); 
         let babakTeks = "BABAK 1";
         let rentangHari = "Hari ke-1 s/d 10";
         let sisaHari = 10 - tglHariIni;
@@ -2076,7 +2043,7 @@
           babakTeks = "BABAK 3";
           rentangHari = `Hari ke-${tglHariIni - 20} dari Siklus Babak 3`;
           sisaHari = 30 - tglHariIni;
-          if (sisaHari < 0) sisaHari = 0; // Mengatasi tanggal 31
+          if (sisaHari < 0) sisaHari = 0; 
         }
 
         const elNamaBabak = document.getElementById("val-nama-babak");
@@ -2088,12 +2055,10 @@
         if (elSisaHari) elSisaHari.innerText = `${sisaHari} Hari Lagi`;
       }
 
-      // Panggil fungsi ini agar langsung aktif saat halaman web dimuat
       window.addEventListener("DOMContentLoaded", () => {
         updateSiklusBabakVisual();
       });
 
-      // === FUNGSI KIRIM PERINTAH MODE DARI WEBSITE ===
       function kirimModeDariWeb(modeTerpilih) {
         fetch("/ubah_mode", {
           method: "POST",

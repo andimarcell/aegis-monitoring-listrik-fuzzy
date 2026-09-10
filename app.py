@@ -52,11 +52,11 @@ status_notif_terakhir = "AMAN"
 hari_terakhir_reset = datetime.now().day # Melacak hari untuk reset tengah malam
 
 DAFTAR_NAMA_RUANG = [
-    "Kamar_Yu_Gita",
-    "Kamar_Linggar",
-    "Kamar_Yu_Anes",
-    "Ruang_MesinCuci",
-    "Tempat_Jemuran",
+    "Ruangan_0",
+    "Ruangan_1",
+    "Ruangan_2",
+    "Ruangan_3",
+    "Ruangan_4",
 ]
 
 app = Flask(__name__)
@@ -415,25 +415,19 @@ def ubah_saklar():
     jenis = data.get("jenis_perangkat", "status_lampu")
     status_baru = bool(data["status"])
 
+    # MURNI CUMA UPDATE FIREBASE (Biar ESP32 baca sendiri tiap 3 detik)
     FIREBASE_URL = "https://aegis2429-default-rtdb.firebaseio.com"
     url_target = f"{FIREBASE_URL}/ruangan/{ruangan_key}.json"
+    payload = {"status_stopkontak": status_baru} if jenis == "status_stopkontak" else {"status_lampu": status_baru}
 
     try:
-        if jenis == "status_stopkontak":
-            requests.patch(url_target, json={"status_stopkontak": status_baru})
-        else:
-            requests.patch(url_target, json={"status_lampu": status_baru})
-
-        print(
-            f"[FIREBASE] Sukses ubah {jenis} Ruangan {ruangan_key} menjadi {status_baru}"
-        )
-        return jsonify(
-            {"pesan": "Perintah sukses dikirim ke Firebase!", "status": status_baru}
-        )
+        import requests
+        requests.patch(url_target, json=payload, timeout=5)
+        print(f"✅ Sukses update Firebase: {ruangan_key} -> {jenis} = {status_baru}")
+        return jsonify({"pesan": "Sukses update Firebase!", "status": status_baru})
     except Exception as e:
-        print(f"[ERROR FIREBASE] {e}")
-        return jsonify({"pesan": "Gagal mengirim ke Firebase"}), 500
-
+        print(f"⚠️ Gagal update Firebase: {e}")
+        return jsonify({"pesan": "Gagal update Firebase", "error": str(e)}), 500
 
 @app.route("/tambah_ruang", methods=["POST"])
 @login_required

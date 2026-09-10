@@ -57,7 +57,30 @@ def eksekusi_instan(mode_baru):
 
     kuota, waktu = ambil_data_website()
 
-    # Otak Fuzzy bekerja
+    # =====================================================================
+    # ---> REVISI ANTI-TIMPA: PAGAR PENGAMAN KHUSUS MODE MANUAL <---
+    # Kalau lagi mode "diemin_aja", stop sampai sini! Ambil data dari 
+    # Firebase aja, JANGAN jalankan Fuzzy dan JANGAN nembak MQTT.
+    # =====================================================================
+    if mode_baru == "diemin_aja":
+        url_ruangan_fb = "https://aegis2429-default-rtdb.firebaseio.com/ruangan.json"
+        try:
+            res_ruangan = requests.get(url_ruangan_fb).json() or {}
+        except:
+            res_ruangan = {}
+            
+        aksi_relay = {}
+        for nama in ["Ruangan_0", "Ruangan_1", "Ruangan_2", "Ruangan_3", "Ruangan_4"]:
+            ruang = res_ruangan.get(nama, {})
+            aksi_relay[f"{nama}_lampu"] = "ON" if ruang.get("status_lampu") else "OFF"
+            aksi_relay[f"{nama}_colokan"] = "ON" if ruang.get("status_stopkontak") else "OFF"
+        
+        # Langsung keluar dari fungsi! Balikin status murni dari Web.
+        return 0.0, "MANUAL (DIEMIN AJA)", aksi_relay, "Mode Manual Aktif."
+    # =====================================================================
+
+
+    # Otak Fuzzy bekerja (Hanya jalan kalau modenya BUKAN diemin_aja)
     angka_fuzzy, teks_status, aksi_relay, pesan_tele = tentukan_aksi(
         kuota, waktu, mode_sistem
     )
@@ -80,34 +103,30 @@ def eksekusi_instan(mode_baru):
 
     # TEMBAK KE WEBSITE (VIA FIREBASE) - VERSI NAMA KE NOMOR
     try:
-        # Daftar nama ruangan urut sesuai dengan index Firebase (0 sampai 4)
+        # REVISI DOSEN: Menggunakan Ruangan_0 sampai Ruangan_4
         DAFTAR_NAMA_RUANG = [
-            "Kamar_Linggar",  # Ini akan jadi Index 0
-            "Kamar_Yu_Anes",  # Ini akan jadi Index 1
-            "Kamar_Yu_Gita",  # Ini akan jadi Index 2
-            "Ruang_MesinCuci",  # Ini akan jadi Index 3
-            "Tempat_Jemuran",  # Ini akan jadi Index 4
+            "Ruangan_0",  # Eks Kamar Yu Gita
+            "Ruangan_1",  # Eks Kamar Linggar
+            "Ruangan_2",  # Eks Kamar Yu Anes
+            "Ruangan_3",  # Eks Ruang Mesin Cuci
+            "Ruangan_4",  # Eks Tempat Jemuran
         ]
 
         # Loop pakai enumerate biar dapat nomor index (i) dan nama ruangannya
         for i, nama in enumerate(DAFTAR_NAMA_RUANG):
-            url_ruangan = (
-                f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{nama}.json"
-            )
+            url_ruangan = f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{nama}.json"
 
             # Ambil status dari aksi_relay pakai NAMA ASLI (Biar nyambung sama Fuzzy)
             lampu_bool = True if aksi_relay.get(f"{nama}_lampu") == "ON" else False
             colokan_bool = True if aksi_relay.get(f"{nama}_colokan") == "ON" else False
 
-            # Kirim dengan nama variabel status_lampu & status_stopkontak sesuai Firebase
             data_update = {
                 "status_lampu": lampu_bool,
                 "status_stopkontak": colokan_bool,
             }
-
             requests.patch(url_ruangan, json=data_update)
 
-        print("✅ [KILAT] Saklar Website Berhasil Update Pakai Format Nama!")
+        print("✅ [KILAT] Saklar Website Berhasil Update Pakai Format Nama Baru!")
     except Exception as e:
         print(f"⚠️ Gagal update website: {e}")
 
@@ -149,11 +168,11 @@ def cek_ruangan(message):
     _, _, relay, _ = eksekusi_instan(mode_sistem)
 
     DAFTAR_NAMA_RUANG = [
-        "Kamar_Yu_Gita",  # Index 0
-        "Kamar_Linggar",  # Index 1
-        "Kamar_Yu_Anes",  # Index 2
-        "Ruang_MesinCuci",  # Index 3
-        "Tempat_Jemuran",  # Index 4
+        "Ruangan_0",  
+        "Ruangan_1",  
+        "Ruangan_2",  
+        "Ruangan_3",  
+        "Ruangan_4",  
     ]
 
     teks = "🚪 <b>STATUS RUANGAN TERKINI</b>\n\n"
@@ -192,7 +211,7 @@ def kontrol_mode(message):
         mode_baru = mode_sistem
 
     # EKSEKUSI LANGSUNG!
-    _, _, status, _ = eksekusi_instan(mode_baru)
+    _, status, aksi_relay, _ = eksekusi_instan(mode_baru)
 
     mode_rapi = mode_baru.replace("_", " ").title()
     teks = (
@@ -232,13 +251,18 @@ def saat_terhubung(client, userdata, flags, rc, properties=None):  # Ditambah pr
 
 def saat_pesan_diterima(client, userdata, msg):
     try:
-        # URUTAN NAMA RUANGAN (SINKRON DENGAN APP.PY & LINGGAR)
+        waktu_terima = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        print("=========================================")
+        print(f"[{waktu_terima}] [INFO] Paket MQTT DITERIMA!")
+        print("=========================================")
+        
+# URUTAN NAMA RUANGAN (REVISI DOSEN)
         DAFTAR_NAMA_RUANG = [
-            "Kamar_Yu_Gita",    # Index 0
-            "Kamar_Linggar",    # Index 1
-            "Kamar_Yu_Anes",    # Index 2
-            "Ruang_MesinCuci",  # Index 3
-            "Tempat_Jemuran",   # Index 4
+            "Ruangan_0",  
+            "Ruangan_1",  
+            "Ruangan_2",  
+            "Ruangan_3",  
+            "Ruangan_4",  
         ]
 
         # Ambil data dari ESP32 Linggar
@@ -248,10 +272,14 @@ def saat_pesan_diterima(client, userdata, msg):
         p = payload.get("daya", 0)
         kwh_skrg = payload.get("kwh", 0)
 
-        # Ambil sisa kuota asli (Bisa dari ESP32 atau tarik dari Firebase)
+# Ambil sisa kuota asli (Bisa dari ESP32 atau tarik dari Firebase)
         url_total = "https://aegis2429-default-rtdb.firebaseio.com/total_rumah.json"
         res_total = requests.get(url_total).json()
         kuota_asli = float(res_total.get("sisa_kuota", 0)) if res_total else 100.0
+
+        # ---> REVISI 1: BACA MODE SISTEM TERBARU DARI FIREBASE <---
+        global mode_sistem
+        mode_sistem = res_total.get("mode_sistem", mode_sistem)
 
         # Hitung Fuzzy Logic (Otak AEGIS)
         jam_sekarang = datetime.now().hour
@@ -259,35 +287,26 @@ def saat_pesan_diterima(client, userdata, msg):
             kuota_asli, jam_sekarang, mode_sistem
         )
 
-        # UPDATE TOTAL RUMAH (PATH SESUAI REQUEST LINGGAR)
-        # Kita hanya update status fuzzy & beban, biarkan V, I, P diupdate ESP32
+        # UPDATE TOTAL RUMAH (Biar V, I, P masuk ke Firebase!)
         requests.patch(
             url_total,
             json={
                 "status_fuzzy": teks_status,
-                "beban": round((p / 900) * 100, 1),  # Hitung beban real-time
+                "beban": round((p / 900) * 100, 1),
+                "tegangan": v,
+                "arus": i,
+                "daya": p
             },
         )
 
-        # UPDATE STATUS RELAY PER RUANGAN (BIAR WEB & ALAT SINKRON)
-        for idx, nama in enumerate(DAFTAR_NAMA_RUANG):
-            url_ruangan = (
-                f"https://aegis2429-default-rtdb.firebaseio.com/ruangan/{nama}.json"
-            )
-
-            # Cek perintah dari Fuzzy (perintah_relay) menggunakan nama asli
-            status_update = {
-                "status_lampu": (
-                    True if perintah_relay.get(f"{nama}_lampu") == "ON" else False
-                ),
-                "status_stopkontak": (
-                    True if perintah_relay.get(f"{nama}_colokan") == "ON" else False
-                ),
-            }
-            requests.patch(url_ruangan, json=status_update)
-
-        # Kirim Perintah Balik ke ESP32 via MQTT (Opsional)
-        client.publish(TOPIC_RELAY, json.dumps(perintah_relay))
+        # ---> REVISI 2: PAGAR PENGAMAN MODE MANUAL <---
+        # AI hanya kirim balik status ke alat KALAU modenya BUKAN manual!
+#        if mode_sistem != "diemin_aja":
+#            paket_balasan = {
+#                "status_teks": teks_status,
+#                "perintah_relay": perintah_relay
+#            }
+#            client.publish(TOPIC_RELAY, json.dumps(paket_balasan))
 
         # Notifikasi Telegram (Hanya jika KRITIS)
         if teks_status in ["KRITIS", "SANGAT KRITIS"]:
@@ -295,9 +314,9 @@ def saat_pesan_diterima(client, userdata, msg):
                 CHAT_ID, f"⚠️ *PERINGATAN:* {pesan_tele}", parse_mode="Markdown"
             )
 
-        # Notifikasi Telegram (Hanya jika KRITIS)
+        # Notifikasi Terminal
         persen_beban = round((p / 900) * 100, 1)
-        print(f"✅ Data Terproses: {teks_status} | Beban: {persen_beban}%")
+        print(f"✅ Data Terproses: {teks_status} | Mode: {mode_sistem} | Beban: {persen_beban}%")
 
     except Exception as e:
         print(f"❌ Gagal memproses pesan MQTT: {e}")
